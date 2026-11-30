@@ -4,6 +4,8 @@ Run: python3 -m unittest discover -s claude/hooks/tests -v
 """
 
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -65,13 +67,26 @@ class DevBoxTest(unittest.TestCase):
                 self.box(launcher).act("stop", force=True)
             self.assertEqual([c for c in launcher.calls if c[0] == "POST"], [])
 
-    def test_stop_refuses_while_tmux_sessions_run(self):
-        launcher = FakeLauncher(state="running")
-        with self.assertRaises(devbox.Refused) as ctx:
-            self.box(launcher, tmux="bench: 1 windows\n").act("stop")
-        self.assertIn("bench: 1 windows", str(ctx.exception))
-        self.assertEqual(self.ssh_calls, [("ssh-box", "tmux ls 2>/dev/null || true")])
-        self.assertEqual(launcher.state, "running")
+    def test_stop_refuses_while_the_box_is_in_use(self):
+        for use in ("tmux: bench: 1 windows\n", "login: niven pts/0 2026-11-30 10:00 (1.2.3.4)\n",
+                    "editor: 4242 node /home/ubuntu/.vscode-server/bin/x/out/server-main.js\n"):
+            launcher = FakeLauncher(state="running")
+            with self.assertRaises(devbox.Refused) as ctx:
+                self.box(launcher, tmux=use).act("stop")
+            self.assertIn(use.strip(), str(ctx.exception))
+            self.assertEqual(self.ssh_calls, [("ssh-box", devbox.IN_USE)])
+            self.assertEqual(launcher.state, "running")
+
+    @unittest.skipUnless(shutil.which("bash") and shutil.which("pgrep"), "needs bash and pgrep")
+    def test_in_use_command_does_not_match_its_own_shell(self):
+        # sshd runs the command under a shell whose command line holds the pattern; it must not count as an editor.
+        # Assumes no VS Code or Cursor remote server runs where the test runs.
+        def editor_lines(command):
+            out = subprocess.run(["bash", "-c", command], capture_output=True, text=True, check=True).stdout
+            return [line for line in out.splitlines() if line.startswith("editor:")]
+        self.assertEqual(editor_lines(devbox.IN_USE), [])
+        # Control: without the brackets the same command finds its own shell, so the assertion above can fail.
+        self.assertNotEqual(editor_lines(devbox.IN_USE.replace("[v]", "v").replace("[c]", "c")), [])
 
     def test_stop_refuses_when_jobs_cannot_be_checked(self):
         launcher = FakeLauncher(state="running")

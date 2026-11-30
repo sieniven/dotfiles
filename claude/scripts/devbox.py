@@ -3,7 +3,8 @@
 
     devbox.py status
     devbox.py start [--wait]          --wait: until running and answering SSH
-    devbox.py stop [--wait] [--force] refuses while tmux sessions run on the box, unless --force
+    devbox.py stop [--wait] [--force] refuses while the box is in use, unless --force: someone logged in
+                                      (who), a tmux session, or a VS Code or Cursor remote server
 
 It takes no instance argument, by design: the box is fixed in the untracked ~/.claude/local/devbox.env
 (DEVBOX_ENV overrides the path), so an agent using it cannot start or stop anybody else's workstation. Before
@@ -34,6 +35,12 @@ from urllib.parse import urlsplit
 DEFAULT_ENV = os.path.join(os.path.expanduser("~"), ".claude", "local", "devbox.env")
 REQUIRED = ("LAUNCHER_URL", "DEVBOX_ID", "DEVBOX_NAME", "DEVBOX_KEY")
 PIN_HELP = ("echo | openssl s_client -connect %s 2>/dev/null | openssl x509 -outform DER | shasum -a 256")
+# One line per sign of use; empty output means idle. A non-interactive ssh command gets no tty, so the check's own
+# session is not in `who`. The bracketed pattern keeps pgrep from matching the shell that runs this very command.
+IN_USE = ("who | sed 's/^/login: /'; "
+          "tmux ls 2>/dev/null | sed 's/^/tmux: /'; "
+          "pgrep -fa '[v]scode-server|[c]ursor-server' | head -3 | sed 's/^/editor: /'; "
+          "true")
 
 
 class Refused(Exception):
@@ -121,23 +128,23 @@ class DevBox:
     def status(self):
         self.out(self.line(self.describe()))
 
-    def running_jobs(self):
-        """The box's tmux sessions, or raise if they cannot be checked."""
+    def in_use(self):
+        """What shows the box is in use (logins, tmux sessions, editor servers), or raise if it cannot be checked."""
         alias = self.env.get("DEVBOX_SSH")
         if not alias:
-            raise Refused("DEVBOX_SSH is unset, so running jobs cannot be checked; stop with --force to skip")
-        code, out = self.ssh(alias, "tmux ls 2>/dev/null || true")
+            raise Refused("DEVBOX_SSH is unset, so use of the box cannot be checked; stop with --force to skip")
+        code, out = self.ssh(alias, IN_USE)
         if code != 0:
-            raise Refused("cannot reach %s to check for running jobs; stop with --force to skip" % alias)
+            raise Refused("cannot reach %s to check whether it is in use; stop with --force to skip" % alias)
         return [line for line in out.splitlines() if line.strip()]
 
     def act(self, action, force=False):
         row = self.describe()
         if action == "stop" and row["state"] == "running" and not force:
-            jobs = self.running_jobs()
-            if jobs:
-                raise Refused("tmux sessions running on %s, not stopping (--force to stop anyway):\n  %s"
-                              % (row["name"], "\n  ".join(jobs)))
+            uses = self.in_use()
+            if uses:
+                raise Refused("%s is in use, not stopping (--force to stop anyway):\n  %s"
+                              % (row["name"], "\n  ".join(uses)))
         status, body = self.api("POST", self.path + "/" + action)
         if status == 409:
             raise Refused(body["error"])
@@ -170,7 +177,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Start, stop or check this machine's own dev box.")
     parser.add_argument("command", choices=("status", "start", "stop"))
     parser.add_argument("--wait", action="store_true", help="return once the box is up (or stopped)")
-    parser.add_argument("--force", action="store_true", help="stop even if tmux sessions are running")
+    parser.add_argument("--force", action="store_true", help="stop even if the box is in use")
     args = parser.parse_args(argv)
     try:
         env = load_env(os.environ.get("DEVBOX_ENV", DEFAULT_ENV))
