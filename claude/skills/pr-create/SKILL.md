@@ -30,9 +30,6 @@ gh pr list --state all --limit 10
 - A PR already open for this head → `gh pr edit`, don't open a second.
 - Branch ahead of upstream or untracked → `git push -u origin <branch>`.
   Already in sync → don't push, and say so.
-- `git push` and `gh` authenticate separately: an ssh key pushes, `gh` needs
-  its own login (`gh auth status`). With no `gh` login, push the branch,
-  hand back the compare link and the body, and say the PR is not open.
 - **Uncommitted work stays uncommitted.** Open from the committed state and
   name the excluded files in a trailing note.
 
