@@ -1,0 +1,21 @@
+[2m2026-12-07T00:09:50.345885Z[0m [32m INFO[0m [2mpgd::node::boot[0m[2m:[0m starting engine [3mbinary[0m[2m=[0m"pgd-tests-e2e" [3mversion[0m[2m=[0m"2.2.2" [3mmiddleware[0m[2m=[0m"2.2.2-6200399018b8"
+[2m2026-12-07T00:09:50.350912Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m the instrument tracks these accounts; a statement for any other is dropped [3minstrument[0m[2m=[0mmock:SPAWN [3maccounts[0m[2m=[0m["main"]
+[2m2026-12-07T00:09:50.354701Z[0m [32m INFO[0m [2mpgd::node::store[0m[2m:[0m no store: the node is mirrored on the heap and a restart starts with no orders, flat, and with no stream mark, account peak, wallet reckoning or funding settlement booked
+[2m2026-12-07T00:09:50.358708Z[0m [33m WARN[0m [2mpgd::engine::metrics[0m[2m:[0m engine-thread series did not resolve [3mseries[0m[2m=[0m7
+[2m2026-12-07T00:09:50.359109Z[0m [32m INFO[0m [2mpgd::node::sidecar[0m[2m:[0m metrics exporter listening [3mendpoint[0m[2m=[0mhttp://127.0.0.1:41219/metrics
+[2m2026-12-07T00:09:50.359268Z[0m [32m INFO[0m [2mpgd::node::sidecar[0m[2m:[0m control server listening [3mendpoint[0m[2m=[0m"http://127.0.0.1:39377/rpc"
+[2m2026-12-07T00:09:50.359357Z[0m [32m INFO[0m [2mpgd::node::boot[0m[2m:[0m control server running on: http://127.0.0.1:39377/rpc [3mendpoint[0m[2m=[0m"http://127.0.0.1:39377/rpc"
+[2m2026-12-07T00:09:50.359404Z[0m [32m INFO[0m [2mpgd::node::boot[0m[2m:[0m node is Ready and waits for an operator's node.start
+[2m2026-12-07T00:09:50.359483Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m connectivity source moved [3msource[0m[2m=[0mMock [3mliveness[0m[2m=[0mUp [3mmarket_data[0m[2m=[0m"Up" [3morder_entry[0m[2m=[0m"Up" [3mcause[0m[2m=[0m"none"
+[2m2026-12-07T00:09:50.359648Z[0m [32m INFO[0m [2mpgd::engine::position[0m[2m:[0m aligning the account to the venue's statement [3minst[0m[2m=[0m0 [3maccount[0m[2m=[0m0 [3mtheirs[0m[2m=[0m0 [3mas_of[0m[2m=[0mSome(Ts(1796602190359431203)) [3msession[0m[2m=[0m0
+[2m2026-12-07T00:09:50.395348Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m Ready -> Resuming [3mopen_orders[0m[2m=[0m0
+[2m2026-12-07T00:09:50.395392Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m Resuming -> Running [3mopen_orders[0m[2m=[0m0
+[2m2026-12-07T00:09:50.395402Z[0m [32m INFO[0m [2mstrategy[0m[2m:[0m quoting node started
+[2m2026-12-07T00:09:52.802713Z[0m [32m INFO[0m [2mpgd::node::signal[0m[2m:[0m shutdown signal: draining, then exiting
+[2m2026-12-07T00:09:52.803208Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m Running -> Stopping [3mopen_orders[0m[2m=[0m0
+[2m2026-12-07T00:09:52.803223Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m the node stopped [3mcause[0m[2m=[0mshutdown [3mresumes[0m[2m=[0mfalse
+[2m2026-12-07T00:09:52.803249Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m cancel_all: sweeping every open order in scope [3mreached[0m[2m=[0m0 [3madopted[0m[2m=[0mfalse
+[2m2026-12-07T00:09:52.803258Z[0m [32m INFO[0m [2mstrategy[0m[2m:[0m quoting node stopping
+[2m2026-12-07T00:09:52.803273Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m Stopping -> Ready [3mopen_orders[0m[2m=[0m0
+[2m2026-12-07T00:09:52.803967Z[0m [32m INFO[0m [2mpgd::node::boot[0m[2m:[0m connectivity duty stopped [3msource[0m[2m=[0mSome(Mock) [3mworked[0m[2m=[0m1932 [3mcycles[0m[2m=[0m28895
+[2m2026-12-07T00:09:52.804344Z[0m [32m INFO[0m [2mpgd::node::boot[0m[2m:[0m engine stopped cleanly [3mticks[0m[2m=[0m481

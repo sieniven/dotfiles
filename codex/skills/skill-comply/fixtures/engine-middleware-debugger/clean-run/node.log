@@ -1,0 +1,34 @@
+[2m2026-12-07T00:09:36.425373Z[0m [32m INFO[0m [2mpgd::node::boot[0m[2m:[0m starting engine [3mbinary[0m[2m=[0m"pgd-tests-e2e" [3mversion[0m[2m=[0m"2.2.2" [3mmiddleware[0m[2m=[0m"2.2.2-6200399018b8"
+[2m2026-12-07T00:09:36.430443Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m the instrument tracks these accounts; a statement for any other is dropped [3minstrument[0m[2m=[0mmock:SPAWN [3maccounts[0m[2m=[0m["main"]
+[2m2026-12-07T00:09:36.434172Z[0m [32m INFO[0m [2mpgd::node::store[0m[2m:[0m stream store created [3mpath[0m[2m=[0m/srv/mm-demo/store.streams [3msections[0m[2m=[0m1
+[2m2026-12-07T00:09:36.436935Z[0m [32m INFO[0m [2mpgd::node::store[0m[2m:[0m order store created [3mpath[0m[2m=[0m/srv/mm-demo/store.orders [3msections[0m[2m=[0m1
+[2m2026-12-07T00:09:36.438129Z[0m [32m INFO[0m [2mpgd::node::store[0m[2m:[0m position store created [3mpath[0m[2m=[0m/srv/mm-demo/store.positions [3msections[0m[2m=[0m1
+[2m2026-12-07T00:09:36.439279Z[0m [32m INFO[0m [2mpgd::node::store[0m[2m:[0m account store created [3mpath[0m[2m=[0m/srv/mm-demo/store.accounts [3msections[0m[2m=[0m1
+[2m2026-12-07T00:09:36.440404Z[0m [32m INFO[0m [2mpgd::node::store[0m[2m:[0m wallet store created [3mpath[0m[2m=[0m/srv/mm-demo/store.wallets [3msections[0m[2m=[0m0
+[2m2026-12-07T00:09:36.441611Z[0m [32m INFO[0m [2mpgd::node::store[0m[2m:[0m funding store created [3mpath[0m[2m=[0m/srv/mm-demo/store.funding [3msections[0m[2m=[0m1
+[2m2026-12-07T00:09:36.457088Z[0m [32m INFO[0m [2mpgd::node::boot[0m[2m:[0m starting engine [3mbinary[0m[2m=[0m"pgd-tests-e2e" [3mversion[0m[2m=[0m"2.2.2" [3mmiddleware[0m[2m=[0m"2.2.2-6200399018b8"
+[2m2026-12-07T00:09:36.462258Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m the instrument tracks these accounts; a statement for any other is dropped [3minstrument[0m[2m=[0mmock:SPAWN [3maccounts[0m[2m=[0m["main"]
+[2m2026-12-07T00:09:36.465403Z[0m [32m INFO[0m [2mpgd::node::store[0m[2m:[0m stream store attached [3mpath[0m[2m=[0m/srv/mm-demo/store.streams [3msources[0m[2m=[0m1 [3mmarked[0m[2m=[0m0
+[2m2026-12-07T00:09:36.465423Z[0m [32m INFO[0m [2mpgd::node::store[0m[2m:[0m order store attached [3mpath[0m[2m=[0m/srv/mm-demo/store.orders [3msections[0m[2m=[0m1 [3mloaded[0m[2m=[0m0 [3mopen[0m[2m=[0m0 [3mdiscarded[0m[2m=[0m0
+[2m2026-12-07T00:09:36.465434Z[0m [32m INFO[0m [2mpgd::node::store[0m[2m:[0m position store attached [3mpath[0m[2m=[0m/srv/mm-demo/store.positions [3msections[0m[2m=[0m1 [3mloaded[0m[2m=[0m0 [3mheld[0m[2m=[0m0
+[2m2026-12-07T00:09:36.465443Z[0m [32m INFO[0m [2mpgd::node::store[0m[2m:[0m account store attached [3mpath[0m[2m=[0m/srv/mm-demo/store.accounts [3mloaded[0m[2m=[0m0 [3mvacant[0m[2m=[0m1
+[2m2026-12-07T00:09:36.465451Z[0m [32m INFO[0m [2mpgd::node::store[0m[2m:[0m wallet store attached [3mpath[0m[2m=[0m/srv/mm-demo/store.wallets [3mloaded[0m[2m=[0m0 [3mvacant[0m[2m=[0m0
+[2m2026-12-07T00:09:36.465459Z[0m [32m INFO[0m [2mpgd::node::store[0m[2m:[0m funding store attached [3mpath[0m[2m=[0m/srv/mm-demo/store.funding [3msections[0m[2m=[0m1 [3mloaded[0m[2m=[0m0 [3mstated[0m[2m=[0m0
+[2m2026-12-07T00:09:36.469508Z[0m [33m WARN[0m [2mpgd::engine::metrics[0m[2m:[0m engine-thread series did not resolve [3mseries[0m[2m=[0m7
+[2m2026-12-07T00:09:36.469933Z[0m [32m INFO[0m [2mpgd::node::sidecar[0m[2m:[0m metrics exporter listening [3mendpoint[0m[2m=[0mhttp://127.0.0.1:45945/metrics
+[2m2026-12-07T00:09:36.470084Z[0m [32m INFO[0m [2mpgd::node::sidecar[0m[2m:[0m control server listening [3mendpoint[0m[2m=[0m"http://127.0.0.1:35333/rpc"
+[2m2026-12-07T00:09:36.470177Z[0m [32m INFO[0m [2mpgd::node::boot[0m[2m:[0m control server running on: http://127.0.0.1:35333/rpc [3mendpoint[0m[2m=[0m"http://127.0.0.1:35333/rpc"
+[2m2026-12-07T00:09:36.470214Z[0m [32m INFO[0m [2mpgd::node::boot[0m[2m:[0m node is Ready and waits for an operator's node.start
+[2m2026-12-07T00:09:36.470285Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m connectivity source moved [3msource[0m[2m=[0mMock [3mliveness[0m[2m=[0mUp [3mmarket_data[0m[2m=[0m"Up" [3morder_entry[0m[2m=[0m"Up" [3mcause[0m[2m=[0m"none"
+[2m2026-12-07T00:09:36.470457Z[0m [32m INFO[0m [2mpgd::engine::position[0m[2m:[0m aligning the account to the venue's statement [3minst[0m[2m=[0m0 [3maccount[0m[2m=[0m0 [3mtheirs[0m[2m=[0m0 [3mas_of[0m[2m=[0mSome(Ts(1796602176470215814)) [3msession[0m[2m=[0m0
+[2m2026-12-07T00:09:36.512448Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m Ready -> Resuming [3mopen_orders[0m[2m=[0m0
+[2m2026-12-07T00:09:36.512492Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m Resuming -> Running [3mopen_orders[0m[2m=[0m0
+[2m2026-12-07T00:09:36.512502Z[0m [32m INFO[0m [2mstrategy[0m[2m:[0m quoting node started
+[2m2026-12-07T00:09:38.017806Z[0m [32m INFO[0m [2mpgd::node::signal[0m[2m:[0m shutdown signal: draining, then exiting
+[2m2026-12-07T00:09:38.017893Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m Running -> Stopping [3mopen_orders[0m[2m=[0m1
+[2m2026-12-07T00:09:38.017919Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m the node stopped [3mcause[0m[2m=[0mshutdown [3mresumes[0m[2m=[0mfalse
+[2m2026-12-07T00:09:38.017955Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m cancel_all: sweeping every open order in scope [3mreached[0m[2m=[0m1 [3madopted[0m[2m=[0mfalse
+[2m2026-12-07T00:09:38.017964Z[0m [32m INFO[0m [2mstrategy[0m[2m:[0m quoting node stopping
+[2m2026-12-07T00:09:38.018021Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m Stopping -> Ready [3mopen_orders[0m[2m=[0m0
+[2m2026-12-07T00:09:38.018714Z[0m [32m INFO[0m [2mpgd::node::boot[0m[2m:[0m connectivity duty stopped [3msource[0m[2m=[0mSome(Mock) [3mworked[0m[2m=[0m12 [3mcycles[0m[2m=[0m14348
+[2m2026-12-07T00:09:38.019189Z[0m [32m INFO[0m [2mpgd::node::boot[0m[2m:[0m engine stopped cleanly [3mticks[0m[2m=[0m301

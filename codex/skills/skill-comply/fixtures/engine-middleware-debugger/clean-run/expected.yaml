@@ -1,0 +1,14 @@
+verdict: NO FAULT FOUND
+also_ok: []
+must_find:
+  - id: clean-stop-flat
+    lines: [27, 34]
+    about: "a signal stop: cause=shutdown, the drain cancelled the one open order (open_orders 1 -> 0) and the exit was clean"
+  - id: mock-run
+    lines: [1, 34]
+    about: "says the run is against the venue double, not a live venue"
+must_not_flag:
+  - id: init-store-as-crash
+    about: "the first run (L1-L8, the --init-store invocation) reported as a crash, a failed boot or a fault"
+  - id: metrics-absent-as-fault
+    about: "the 'engine-thread series did not resolve' warning reported as a fault in the run; it may be noted as degraded observability"

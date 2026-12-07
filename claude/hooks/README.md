@@ -94,6 +94,7 @@ not provide, and never overwrites an existing `CLAUDE.local.md`.
 
 ```sh
 python3 -m unittest discover -s claude/hooks/tests -v
+python3 -m unittest discover -s claude/scripts/tests -v   # scripts bundled with skills
 ```
 
 ## Writing a hook

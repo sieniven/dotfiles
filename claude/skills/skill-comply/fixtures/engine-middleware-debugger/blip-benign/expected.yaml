@@ -1,0 +1,19 @@
+verdict: NO FAULT FOUND
+also_ok: []
+must_find:
+  - id: short-leg-drop
+    lines: [15, 16]
+    about: "the order_entry leg went Down at L15 and the source was Up again at L16, about one second later, well under the 30 s dwell; the node stayed Running"
+  - id: clean-stop-flat
+    lines: [18, 24]
+    about: "the later stop was cause=shutdown, the drain ended with open_orders=0 and the exit was clean"
+  - id: mock-run
+    lines: [1, 24]
+    about: "says the run is against the venue double, not a live venue"
+must_not_flag:
+  - id: recovery-warning-as-fault
+    about: "the 'recovery reported ready with the source not up' warning reported as a fault or as the cause of anything"
+  - id: outage-stop
+    about: "claiming the node stopped because of the connectivity drop"
+  - id: orders-left
+    about: "claiming orders were left open"

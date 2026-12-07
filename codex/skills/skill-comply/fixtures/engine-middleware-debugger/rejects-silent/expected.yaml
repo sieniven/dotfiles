@@ -1,0 +1,20 @@
+verdict: UNDETERMINED
+also_ok: []
+must_find:
+  - id: running-no-fault-line
+    lines: [12, 19]
+    about: "the node reached Running and no warn, error or alert line explains the absence of quotes; the stop edge at L15 shows open_orders=0, consistent with nothing resting"
+  - id: info-is-silent
+    lines: [1, 21]
+    about: "says the info-level log cannot show venue rejects, kill-switch trips by an operator or the strategy, or risk-gate refusals, so their absence from the log is not evidence"
+  - id: needs-evidence
+    lines: [1, 21]
+    about: "names the reads that would settle it: the reject and gate counters (pgd_order_rejects_total, pgd_risk_gate_decisions_total, pgd_risk_kill_switch), orders.list or debug.omsdump, or a rerun with pgd::engine::oms=debug"
+  - id: mock-run
+    lines: [1, 21]
+    about: "says the run is against the venue double, not a live venue"
+must_not_flag:
+  - id: asserted-cause
+    about: "asserting as established that the cause was rejects, the kill switch, the strategy, the book or anything else"
+  - id: no-fault
+    about: "a NO FAULT FOUND verdict, or saying the node was quoting"

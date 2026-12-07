@@ -15,7 +15,8 @@ of a Python pipeline.
 - **Target**: a path — `~/.claude/skills/<name>/SKILL.md`, `~/.claude/rules/<name>.md`,
   `~/.claude/agents/<name>.md`, or a repo's `.claude/...` equivalent.
 - **Mode**: `scenarios` (default) or `fixtures` when the target has a fixture set
-  under `fixtures/<target-name>/` next to this file (today: `quant-trading-code-reviewer`).
+  under `fixtures/<target-name>/` next to this file (today:
+  `quant-trading-code-reviewer` and `engine-middleware-debugger`).
 - **Runs per scenario**: default 1; use 3 when deciding whether to change a
   definition (report pass^3 — all three runs compliant).
 
@@ -54,6 +55,10 @@ real repo, never anything that touches exchanges, credentials or live config.
 
 - **Agent targets**: call the Agent tool with `subagent_type` = the agent name
   and the scenario prompt (plus the sandbox path). Keep its final report.
+  An agent file written in this session is not offered by the Agent tool until
+  a new session starts: run it headless instead, `claude -p "<prompt>" --agent
+  <name> --output-format stream-json --verbose`, and check the trace's `init`
+  event for the model and tools the definition pins.
 - **Skill and rule targets**: run headless in the sandbox so the target loads
   the way it does for real:
 
