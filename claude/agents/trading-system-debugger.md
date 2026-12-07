@@ -39,7 +39,7 @@ You investigate incidents on systems that hold orders and positions. The method,
 
 ## Report
 
-- **Status and verdict** on the first line: ONGOING, CONTAINED or RESOLVED; ROOT CAUSE FOUND, LIKELY CAUSE or UNDETERMINED.
+- **Status and verdict** on the first line: ONGOING, CONTAINED or RESOLVED; ROOT CAUSE FOUND, LIKELY CAUSE, UNDETERMINED or NO FAULT FOUND. Nothing above it.
 - **Exposure**: what is open and held, confirmed by what, and what to verify at the venue.
 - **System**: name, instance, version, environment (production, UAT, mock).
 - **Timeline** in UTC, each entry with `file:line` or its source.

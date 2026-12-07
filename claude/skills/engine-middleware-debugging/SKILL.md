@@ -45,6 +45,8 @@ The source of truth is the checkout: `docs/ARCHITECTURE.md` and
 5. **Absence is not evidence at info.** Venue rejects, an operator's or
    strategy's kill-switch trip, risk-gate refusals and book recovery write
    nothing at `info`. The metric or the control-plane read is the evidence.
+   A missing line counts only where the node writes it at the level the
+   log ran at; cite its call site.
 6. **Exit code 0 is not flat.** A clean exit can follow a drain that timed
    out or a duty thread that died. Read `open_orders` on the last edge.
 
@@ -174,11 +176,14 @@ is in [references/playbooks.md](references/playbooks.md).
 
 ## Report
 
-- **Verdict** first: ROOT CAUSE FOUND, LIKELY CAUSE or UNDETERMINED, and
-  the attribution (strategy, engine, venue module, venue, host, document).
-- **Exposure**: open orders and position as last known, and whether the
-  node confirmed them; what to check at the venue.
-- **Node**: binary, version and commit, instance, run, mock or live.
+- **Line 1**: mock or live; one verdict (ROOT CAUSE FOUND, LIKELY CAUSE,
+  UNDETERMINED or NO FAULT FOUND); the attribution (strategy, engine,
+  venue module, venue, host, document, or none). The verdict answers the
+  symptom; degraded findings are listed and do not set it.
+- **Exposure**, next: open orders and position as last known, and whether
+  the node confirmed them; what to check at the venue. On a mock run the
+  venue is the double, and the check is still owed.
+- **Node**: binary, version and commit, instance, run.
 - **Timeline**: `file:line`, time, the quoted line or the signature id.
 - **Evidence**: each claim labelled as in `debugging`; the signature ids
   matched; what was silent and how it was established instead.
@@ -197,8 +202,9 @@ is in [references/playbooks.md](references/playbooks.md).
 5. The page time taken as the event time: the dwell or the rule's `for`
    came first.
 6. A line written once read as the condition having cleared.
-7. A source named `Mock`, or any line under `pgd::connectivity::mock`:
-   the run is a rehearsal against the venue double.
+7. A source named `Mock`, an instrument on exchange `mock`, or any line
+   under `pgd::connectivity::mock`: the run is a rehearsal against the
+   venue double.
 8. `connectivity_down` blamed on the node: the venue's own lines just
    before the `Down` edge say who dropped whom.
 9. A `debug.bookdump` on a wide sparse book while the node trades: it is

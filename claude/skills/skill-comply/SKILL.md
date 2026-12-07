@@ -55,6 +55,10 @@ real repo, never anything that touches exchanges, credentials or live config.
 
 - **Agent targets**: call the Agent tool with `subagent_type` = the agent name
   and the scenario prompt (plus the sandbox path). Keep its final report.
+  An agent file written in this session is not offered by the Agent tool until
+  a new session starts: run it headless instead, `claude -p "<prompt>" --agent
+  <name> --output-format stream-json --verbose`, and check the trace's `init`
+  event for the model and tools the definition pins.
 - **Skill and rule targets**: run headless in the sandbox so the target loads
   the way it does for real:
 

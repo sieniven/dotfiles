@@ -134,6 +134,7 @@ class Run:
         self.tail = []
         self.drain_timeout = None
         self.tool = None
+        self.mock_instrument = False
         self.stops = []
 
     def note(self, rec, text):
@@ -166,6 +167,8 @@ def triage_file(path, rows, args):
         f = None
         if rec.message.startswith(BANNER):
             run.banner = rec.fields()
+        if "instrument=mock:" in rec.message or "exchange=mock " in rec.message + " ":
+            run.mock_instrument = True
         edge = EDGE.match(rec.message) if rec.target == "pgd::engine::state" else None
         if edge:
             f = rec.fields()
@@ -230,9 +233,9 @@ def triage_file(path, rows, args):
 def derived(run, runs):
     """Findings no single line states."""
     out = []
-    mock = any(t.startswith("pgd::connectivity::mock") for t in run.targets) or "Mock" in run.sources
+    mock = any(t.startswith("pgd::connectivity::mock") for t in run.targets) or "Mock" in run.sources or run.mock_instrument
     if mock:
-        out.append(("note", "mock-venue", "a source named Mock, or lines under pgd::connectivity::mock: this run is against the venue double, not a live venue"))
+        out.append(("note", "mock-venue", "a source named Mock, an instrument on exchange mock, or lines under pgd::connectivity::mock: this run is against the venue double, not a live venue"))
     if run.fault:
         out.append(("fault", "died-on-signal", "L%d: %s" % run.fault + "  -> a fault below the Rust runtime (a vendor library, or the node's own unsafe floor); no drain ran, orders may rest at the venue"))
     if run.panic:

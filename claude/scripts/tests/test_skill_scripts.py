@@ -94,6 +94,7 @@ class Triage(unittest.TestCase):
     def test_boot_refusal(self):
         text = self.out("missing-store")
         self.assertIn("[fault] node-launch-failed", text)
+        self.assertIn("mock-venue", text)
         self.assertIn("exit 1: launch failed", text)
 
     def test_benign_runs_raise_no_fault(self):

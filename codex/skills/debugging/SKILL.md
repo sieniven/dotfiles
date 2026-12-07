@@ -107,7 +107,8 @@ Any of these means the method has been left. Stop and return to step 3.
 ## Report
 
 - **Verdict** on the first line: ROOT CAUSE FOUND, LIKELY CAUSE (say what
-  is missing), or UNDETERMINED (say what would settle it).
+  is missing), UNDETERMINED (say what would settle it), or NO FAULT FOUND
+  (the system did what it should; say what was checked).
 - **Symptom** as the number from step 1.
 - **Timeline** of what happened, each entry with its source and its
   evidence-strength label.

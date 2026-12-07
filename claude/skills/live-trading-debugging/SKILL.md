@@ -183,7 +183,7 @@ lines were read without a reference.
 ## Report
 
 - **Status** on the first line: ONGOING, CONTAINED or RESOLVED, and the
-  verdict: ROOT CAUSE FOUND, LIKELY CAUSE or UNDETERMINED.
+  verdict: ROOT CAUSE FOUND, LIKELY CAUSE, UNDETERMINED or NO FAULT FOUND.
 - **Exposure**: open orders and position now, confirmed by whom; what the
   operator should verify at the venue.
 - **Impact**: the time window, instruments and accounts, fills made in a
