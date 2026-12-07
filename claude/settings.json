@@ -197,6 +197,7 @@
     }
   },
   "advisorModel": "fable",
+  "skillListingBudgetFraction": 0.015,
   "autoUpdatesChannel": "latest",
   "tui": "default",
   "skipWorkflowUsageWarning": true,
