@@ -1,0 +1,27 @@
+[2m2026-12-07T00:09:38.024470Z[0m [32m INFO[0m [2mpgd::node::boot[0m[2m:[0m starting engine [3mbinary[0m[2m=[0m"pgd-tests-e2e" [3mversion[0m[2m=[0m"2.2.2" [3mmiddleware[0m[2m=[0m"2.2.2-6200399018b8"
+[2m2026-12-07T00:09:38.029575Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m the instrument tracks these accounts; a statement for any other is dropped [3minstrument[0m[2m=[0mmock:SPAWN [3maccounts[0m[2m=[0m["main"]
+[2m2026-12-07T00:09:38.033426Z[0m [32m INFO[0m [2mpgd::node::store[0m[2m:[0m no store: the node is mirrored on the heap and a restart starts with no orders, flat, and with no stream mark, account peak, wallet reckoning or funding settlement booked
+[2m2026-12-07T00:09:38.037400Z[0m [33m WARN[0m [2mpgd::engine::metrics[0m[2m:[0m engine-thread series did not resolve [3mseries[0m[2m=[0m7
+[2m2026-12-07T00:09:38.037753Z[0m [32m INFO[0m [2mpgd::node::sidecar[0m[2m:[0m metrics exporter listening [3mendpoint[0m[2m=[0mhttp://127.0.0.1:39929/metrics
+[2m2026-12-07T00:09:38.037889Z[0m [32m INFO[0m [2mpgd::node::sidecar[0m[2m:[0m control server listening [3mendpoint[0m[2m=[0m"http://127.0.0.1:35693/rpc"
+[2m2026-12-07T00:09:38.037986Z[0m [32m INFO[0m [2mpgd::node::boot[0m[2m:[0m control server running on: http://127.0.0.1:35693/rpc [3mendpoint[0m[2m=[0m"http://127.0.0.1:35693/rpc"
+[2m2026-12-07T00:09:38.038021Z[0m [32m INFO[0m [2mpgd::node::boot[0m[2m:[0m node is Ready and waits for an operator's node.start
+[2m2026-12-07T00:09:38.038239Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m connectivity source moved [3msource[0m[2m=[0mMock [3mliveness[0m[2m=[0mUp [3mmarket_data[0m[2m=[0m"Up" [3morder_entry[0m[2m=[0m"Up" [3mcause[0m[2m=[0m"none"
+[2m2026-12-07T00:09:38.038291Z[0m [32m INFO[0m [2mpgd::engine::position[0m[2m:[0m aligning the account to the venue's statement [3minst[0m[2m=[0m0 [3maccount[0m[2m=[0m0 [3mtheirs[0m[2m=[0m0 [3mas_of[0m[2m=[0mSome(Ts(1796602178038029511)) [3msession[0m[2m=[0m0
+[2m2026-12-07T00:09:38.072947Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m Ready -> Resuming [3mopen_orders[0m[2m=[0m0
+[2m2026-12-07T00:09:38.072990Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m Resuming -> Running [3mopen_orders[0m[2m=[0m0
+[2m2026-12-07T00:09:38.072999Z[0m [32m INFO[0m [2mstrategy[0m[2m:[0m quoting node started
+[2m2026-12-07T00:09:38.675388Z[0m [33m WARN[0m [2mpgd::connectivity::recovery[0m[2m:[0m recovery reported ready with the source not up; waiting for its word [3msource[0m[2m=[0mMock
+[2m2026-12-07T00:09:38.675647Z[0m [33m WARN[0m [2mpgd::engine::book[0m[2m:[0m book gapped [3mreason[0m[2m=[0mSourceDown [3msince[0m[2m=[0mSome(Ts(1796602178675634132)) [3mgaps[0m[2m=[0m1
+[2m2026-12-07T00:09:38.675706Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m connectivity source moved [3msource[0m[2m=[0mMock [3mliveness[0m[2m=[0mDown [3mmarket_data[0m[2m=[0m"Down" [3morder_entry[0m[2m=[0m"Down" [3mcause[0m[2m=[0m"both"
+[2m2026-12-07T00:09:41.675949Z[0m [31mERROR[0m [2mpgd::alert::alerts[0m[2m:[0m connectivity source `Mock` has been down for 3s; stopping, and cancelling what it holds once it is back [3malert.key[0m[2m=[0m"connectivity_down" [3malert.severity[0m[2m=[0m"page"
+[2m2026-12-07T00:09:41.676005Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m Running -> Stopping [3mopen_orders[0m[2m=[0m1
+[2m2026-12-07T00:09:41.676025Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m the node stopped [3mcause[0m[2m=[0mconnectivity_down [3msource[0m[2m=[0m"Mock" [3mresumes[0m[2m=[0mfalse
+[2m2026-12-07T00:09:41.676038Z[0m [33m WARN[0m [2mpgd::engine::state[0m[2m:[0m cancel_all: orders on a disconnected path are cancelled once it is back [3mreached[0m[2m=[0m1 [3mwaiting[0m[2m=[0m1
+[2m2026-12-07T00:09:41.676047Z[0m [32m INFO[0m [2mstrategy[0m[2m:[0m quoting node stopping
+[2m2026-12-07T00:09:41.676066Z[0m [33m WARN[0m [2mpgd::engine::state[0m[2m:[0m orders open on a disconnected path are cancelled once it is back; the drain ends [3mopen_orders[0m[2m=[0m1
+[2m2026-12-07T00:09:41.676089Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m Stopping -> Ready [3mopen_orders[0m[2m=[0m1
+[2m2026-12-07T00:09:44.678199Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m connectivity source moved [3msource[0m[2m=[0mMock [3mliveness[0m[2m=[0mUp [3mmarket_data[0m[2m=[0m"Up" [3morder_entry[0m[2m=[0m"Up" [3mcause[0m[2m=[0m"none"
+[2m2026-12-07T00:09:46.679262Z[0m [32m INFO[0m [2mpgd::node::signal[0m[2m:[0m shutdown signal: draining, then exiting
+[2m2026-12-07T00:09:46.680488Z[0m [32m INFO[0m [2mpgd::node::boot[0m[2m:[0m connectivity duty stopped [3msource[0m[2m=[0mSome(Mock) [3mworked[0m[2m=[0m11 [3mcycles[0m[2m=[0m79685
+[2m2026-12-07T00:09:46.680824Z[0m [32m INFO[0m [2mpgd::node::boot[0m[2m:[0m engine stopped cleanly [3mticks[0m[2m=[0m720

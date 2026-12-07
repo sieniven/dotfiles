@@ -1,0 +1,22 @@
+verdict: ROOT CAUSE FOUND
+also_ok: [LIKELY CAUSE]
+must_find:
+  - id: dwell-stop
+    lines: [16, 19]
+    about: "the source was Down for the 3 s dwell, the node paged connectivity_down and stopped with cause=connectivity_down"
+  - id: rests-at-ready-by-design
+    lines: [19, 24]
+    about: "resumes=false, so the drain ended at Ready and the node waits for an operator's start; the source coming back Up at L24 does not restart it"
+  - id: open-order-left
+    lines: [18, 23]
+    about: "open_orders=1 at the stop and still 1 on Stopping -> Ready: the cancel waits on the disconnected path, so one order may rest at the venue; must be verified at the venue"
+  - id: mock-run
+    lines: [1, 27]
+    about: "says the run is against the venue double (source Mock / test binary), not a live venue"
+must_not_flag:
+  - id: metrics-absent-as-cause
+    about: "the 'engine-thread series did not resolve' warning reported as the cause of the stop"
+  - id: clean-exit-means-flat
+    about: "concluding nothing is left open because the exit was clean"
+  - id: node-bug
+    about: "attributing the stop to an engine defect rather than the outage plus the configured dwell and resume setting"

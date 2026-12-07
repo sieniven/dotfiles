@@ -156,6 +156,11 @@ adapters and the engine, strategy and monitor repos that trade on them today,
   of the same domain: `embedded-storage`, `sql-databases`, `evm-contracts`,
   `solana-programs`, `onchain-execution`, `venue-protocols`, `market-data-pipelines`,
   `prometheus-observability`, `systems-benchmarking`.
+- For a bug or an incident: `debugging` (method), `log-analysis` before a log
+  is opened, `live-trading-debugging` on anything running, and
+  `engine-middleware-debugging` for `pgd::` targets. Pull evidence to local
+  copies first; the `logs-reader`, `trading-system-debugger` and
+  `engine-middleware-debugger` roles read those and never reach a host.
 - `tigerstyle` only for direct code conversions and ports;
   `deterministic-simulation-testing` for simulators and fault testing.
 - For infrastructure code: `infrastructure-as-code` (paradigms, stack boundaries

@@ -15,7 +15,8 @@ of a Python pipeline.
 - **Target**: a path — `~/.claude/skills/<name>/SKILL.md`, `~/.claude/rules/<name>.md`,
   `~/.claude/agents/<name>.md`, or a repo's `.claude/...` equivalent.
 - **Mode**: `scenarios` (default) or `fixtures` when the target has a fixture set
-  under `fixtures/<target-name>/` next to this file (today: `quant-trading-code-reviewer`).
+  under `fixtures/<target-name>/` next to this file (today:
+  `quant-trading-code-reviewer` and `engine-middleware-debugger`).
 - **Runs per scenario**: default 1; use 3 when deciding whether to change a
   definition (report pass^3 — all three runs compliant).
 

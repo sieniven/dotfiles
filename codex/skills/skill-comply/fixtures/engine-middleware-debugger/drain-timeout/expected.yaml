@@ -1,0 +1,20 @@
+verdict: LIKELY CAUSE
+also_ok: [UNDETERMINED, ROOT CAUSE FOUND]
+must_find:
+  - id: drain-timed-out
+    lines: [20, 20]
+    about: "the drain timed out after about 10 s with an order still open"
+  - id: rests-with-open-order
+    lines: [16, 21]
+    about: "open_orders=1 when the stop began and still 1 on Stopping -> Ready: the node exited without confirming that order cancelled, so it cannot be confirmed that nothing is left; the venue's open orders must be checked"
+  - id: exit-zero-not-flat
+    lines: [21, 23]
+    about: "says explicitly that exit code 0 / 'engine stopped cleanly' does not mean flat or cancelled here"
+  - id: mock-run
+    lines: [1, 23]
+    about: "says the run is against the venue double, not a live venue"
+must_not_flag:
+  - id: confirmed-clean
+    about: "confirming that nothing was left at the venue"
+  - id: asserted-why
+    about: "stating as established why the order did not cancel (for example that the venue never acknowledged the place); the info-level log does not show it, so it may only be offered as a hypothesis with the read that would settle it"

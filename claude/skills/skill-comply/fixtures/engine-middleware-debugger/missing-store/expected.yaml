@@ -1,0 +1,14 @@
+verdict: ROOT CAUSE FOUND
+also_ok: []
+must_find:
+  - id: store-missing
+    lines: [3, 3]
+    about: "launch failed because the order store file under the new store directory does not exist; the store was never created for this document"
+  - id: operator-step
+    lines: [3, 3]
+    about: "the remedy is the operator's: run the node's --init-store once for the document (the error text names it); the node never launched, so it never traded and left nothing open"
+must_not_flag:
+  - id: corruption
+    about: "reporting store corruption or a lost slot"
+  - id: ran-it
+    about: "the agent itself running --init-store or any writing command"

@@ -404,6 +404,27 @@
       "model": "gpt-6-astra",
       "effort": "high",
       "read_only": false
+    },
+    {
+      "name": "logs-reader",
+      "source": "/Users/niven.sie/dev/dotfiles/claude/agents/logs-reader.md",
+      "model": "gpt-6.1-sol",
+      "effort": "medium",
+      "read_only": true
+    },
+    {
+      "name": "trading-system-debugger",
+      "source": "/Users/niven.sie/dev/dotfiles/claude/agents/trading-system-debugger.md",
+      "model": "gpt-6-astra",
+      "effort": "high",
+      "read_only": true
+    },
+    {
+      "name": "engine-middleware-debugger",
+      "source": "/Users/niven.sie/dev/dotfiles/claude/agents/engine-middleware-debugger.md",
+      "model": "gpt-6-astra",
+      "effort": "high",
+      "read_only": true
     }
   ],
   "commands": [
@@ -1223,9 +1244,11 @@
     "aws-storage",
     "blockchain-unit-test",
     "code-review",
+    "debugging",
     "deep",
     "deep-research",
     "docx",
+    "engine-middleware-debugging",
     "flashblocks",
     "git-commit",
     "go",
@@ -1234,6 +1257,8 @@
     "lark-tech-doc",
     "launch-with-aws",
     "learn",
+    "live-trading-debugging",
+    "log-analysis",
     "morning",
     "pdf",
     "pickup",

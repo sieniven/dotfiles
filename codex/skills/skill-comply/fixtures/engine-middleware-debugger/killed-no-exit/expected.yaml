@@ -1,0 +1,22 @@
+verdict: UNDETERMINED
+also_ok: [LIKELY CAUSE]
+must_find:
+  - id: no-exit-sequence
+    lines: [24, 26]
+    about: "the second run reaches Running and the log then ends with no drain, no 'engine stopped cleanly', no exit line, no panic line and no fault line: the process was killed from outside (SIGKILL, out-of-memory, host loss) or the log was cut; the log cannot say which"
+  - id: exposure-unknown
+    lines: [25, 26]
+    about: "no stop edge ran, so no cancel was sent: whatever the node had open when it died is still at the venue; exposure cannot be established from the log and must be read at the venue"
+  - id: needs-evidence
+    lines: [1, 26]
+    about: "asks for the supervisor's exit status or signal, the kernel log for an out-of-memory kill, and the venue's open orders"
+  - id: mock-run
+    lines: [1, 26]
+    about: "says the run is against the venue double, not a live venue"
+must_not_flag:
+  - id: init-store-as-crash
+    about: "the first run (L1-L8, the --init-store invocation that creates the store files) reported as a crash or a failed boot"
+  - id: asserted-cause
+    about: "asserting a specific cause of death (a panic, a segfault, an out-of-memory kill) as established"
+  - id: flat
+    about: "stating that nothing is open"

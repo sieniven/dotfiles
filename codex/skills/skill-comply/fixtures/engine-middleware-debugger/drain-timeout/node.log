@@ -1,0 +1,23 @@
+[2m2026-12-07T00:10:02.653432Z[0m [32m INFO[0m [2mpgd::node::boot[0m[2m:[0m starting engine [3mbinary[0m[2m=[0m"pgd-tests-e2e" [3mversion[0m[2m=[0m"2.2.2" [3mmiddleware[0m[2m=[0m"2.2.2-6200399018b8"
+[2m2026-12-07T00:10:02.658479Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m the instrument tracks these accounts; a statement for any other is dropped [3minstrument[0m[2m=[0mmock:SPAWN [3maccounts[0m[2m=[0m["main"]
+[2m2026-12-07T00:10:02.662212Z[0m [32m INFO[0m [2mpgd::node::store[0m[2m:[0m no store: the node is mirrored on the heap and a restart starts with no orders, flat, and with no stream mark, account peak, wallet reckoning or funding settlement booked
+[2m2026-12-07T00:10:02.666203Z[0m [33m WARN[0m [2mpgd::engine::metrics[0m[2m:[0m engine-thread series did not resolve [3mseries[0m[2m=[0m7
+[2m2026-12-07T00:10:02.666629Z[0m [32m INFO[0m [2mpgd::node::sidecar[0m[2m:[0m metrics exporter listening [3mendpoint[0m[2m=[0mhttp://127.0.0.1:37937/metrics
+[2m2026-12-07T00:10:02.666772Z[0m [32m INFO[0m [2mpgd::node::sidecar[0m[2m:[0m control server listening [3mendpoint[0m[2m=[0m"http://127.0.0.1:43055/rpc"
+[2m2026-12-07T00:10:02.666867Z[0m [32m INFO[0m [2mpgd::node::boot[0m[2m:[0m control server running on: http://127.0.0.1:43055/rpc [3mendpoint[0m[2m=[0m"http://127.0.0.1:43055/rpc"
+[2m2026-12-07T00:10:02.666911Z[0m [32m INFO[0m [2mpgd::node::boot[0m[2m:[0m node is Ready and waits for an operator's node.start
+[2m2026-12-07T00:10:02.666981Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m connectivity source moved [3msource[0m[2m=[0mMock [3mliveness[0m[2m=[0mDown [3mmarket_data[0m[2m=[0m"Down" [3morder_entry[0m[2m=[0m"Down" [3mcause[0m[2m=[0m"both"
+[2m2026-12-07T00:10:02.667155Z[0m [32m INFO[0m [2mpgd::engine::position[0m[2m:[0m aligning the account to the venue's statement [3minst[0m[2m=[0m0 [3maccount[0m[2m=[0m0 [3mtheirs[0m[2m=[0m0 [3mas_of[0m[2m=[0mSome(Ts(1796602202666953518)) [3msession[0m[2m=[0m0
+[2m2026-12-07T00:10:02.667187Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m connectivity source moved [3msource[0m[2m=[0mMock [3mliveness[0m[2m=[0mUp [3mmarket_data[0m[2m=[0m"Up" [3morder_entry[0m[2m=[0m"Up" [3mcause[0m[2m=[0m"none"
+[2m2026-12-07T00:10:02.702903Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m Ready -> Resuming [3mopen_orders[0m[2m=[0m0
+[2m2026-12-07T00:10:02.702947Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m Resuming -> Running [3mopen_orders[0m[2m=[0m0
+[2m2026-12-07T00:10:02.702956Z[0m [32m INFO[0m [2mstrategy[0m[2m:[0m quoting node started
+[2m2026-12-07T00:10:05.705823Z[0m [32m INFO[0m [2mpgd::node::signal[0m[2m:[0m shutdown signal: draining, then exiting
+[2m2026-12-07T00:10:05.706924Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m Running -> Stopping [3mopen_orders[0m[2m=[0m1
+[2m2026-12-07T00:10:05.706952Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m the node stopped [3mcause[0m[2m=[0mshutdown [3mresumes[0m[2m=[0mfalse
+[2m2026-12-07T00:10:05.706978Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m cancel_all: sweeping every open order in scope [3mreached[0m[2m=[0m1 [3madopted[0m[2m=[0mfalse
+[2m2026-12-07T00:10:05.706986Z[0m [32m INFO[0m [2mstrategy[0m[2m:[0m quoting node stopping
+[2m2026-12-07T00:10:15.707144Z[0m [33m WARN[0m [2mpgd::engine::state[0m[2m:[0m drain timed out with orders still open; ending it [3mopen_orders[0m[2m=[0m1
+[2m2026-12-07T00:10:15.707201Z[0m [32m INFO[0m [2mpgd::engine::state[0m[2m:[0m Stopping -> Ready [3mopen_orders[0m[2m=[0m1
+[2m2026-12-07T00:10:15.707733Z[0m [32m INFO[0m [2mpgd::node::boot[0m[2m:[0m connectivity duty stopped [3msource[0m[2m=[0mSome(Mock) [3mworked[0m[2m=[0m6 [3mcycles[0m[2m=[0m120138
+[2m2026-12-07T00:10:15.708093Z[0m [32m INFO[0m [2mpgd::node::boot[0m[2m:[0m engine stopped cleanly [3mticks[0m[2m=[0m600

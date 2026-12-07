@@ -29,6 +29,7 @@ def steps():
     return [
         ("claude lint", [PY, "claude/scripts/lint_harness.py"], None),
         ("claude hook tests", [PY, "-m", "unittest", "discover", "-s", "claude/hooks/tests"], None),
+        ("claude skill tests", [PY, "-m", "unittest", "discover", "-s", "claude/scripts/tests"], None),
         ("codex validate", [PY, "codex/scripts/validate.py"], validate_skip_reason()),
         ("codex hook tests", [PY, "-m", "unittest", "discover", "-s", "codex/hooks/tests"], None),
     ]
