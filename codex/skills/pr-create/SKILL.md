@@ -26,6 +26,9 @@ gh pr list --state all --limit 10
 - Base is `main` unless told otherwise. 0 commits ahead means nothing to open.
 - A PR already open for this head → `gh pr edit`, don't open a second.
 - Branch ahead of upstream or untracked: push only if the current turn explicitly authorizes it. Otherwise prepare the PR body and explain that pushing needs an explicit request. Already in sync: do not push.
+- `git push` and `gh` authenticate separately: an ssh key pushes, `gh` needs
+  its own login (`gh auth status`). With no `gh` login, push the branch,
+  hand back the compare link and the body, and say the PR is not open.
 - **Uncommitted work stays uncommitted.** Open from the committed state and
   name the excluded files in a trailing note.
 

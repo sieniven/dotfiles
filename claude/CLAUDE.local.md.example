@@ -34,3 +34,6 @@ import is approval-gated and did not load in a headless session.
 - **Scratch** — where temp files, probe programs and build output go.
 - **Known refusals** — what the machine blocks, how the failure shows up, and
   how to report a blocked target (unverified, not failing).
+- **Git access** — whether this machine reaches GitHub and by what route (its
+  own ssh key, a forwarded agent, none), whether `gh` is logged in, and which
+  credentials may live here and which must never be copied onto it.
