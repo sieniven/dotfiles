@@ -199,6 +199,16 @@ lines were read without a reference.
 The written postmortem follows
 [references/postmortem.md](references/postmortem.md).
 
+## Sources
+
+Stop the bleeding before diagnosing and the blameless postmortem follow the
+Google SRE book (https://sre.google/sre-book/effective-troubleshooting/,
+https://sre.google/sre-book/postmortem-culture/). That a rollback under
+pressure can worsen an incident, that unread alerts are part of it, and that
+instances can silently differ in what they run are the lessons of the Knight
+Capital order, SEC Release 34-70694
+(https://www.sec.gov/litigation/admin/2013/34-70694.pdf).
+
 ## Gotchas
 
 1. Diagnosing for twenty minutes before anyone has said what is open.

@@ -92,9 +92,11 @@ it there.
   (draining: cancelling what it has open). Every edge is one info line
   under `pgd::engine::state`.
 - **A stop is recorded with a cause**: `operator`, `shutdown`,
-  `connectivity_down`, `connectivity_fatal`, `rate_unpriced`. The first
-  two rest at `Ready`. The others rest at `Resuming` and restart
-  themselves only where `engine.resume_after_down` is on.
+  `connectivity_down`, `connectivity_fatal`, `rate_unpriced`. Only
+  `connectivity_down` and `rate_unpriced`, and only where
+  `engine.resume_after_down` is on, end the drain at `Resuming` and
+  restart by themselves (`resumes=true` on the line). Every other stop
+  rests at `Ready` until an operator's start.
 - **The dwell.** A source `Down` does not stop the node at once. After
   `engine.stop_after_down_secs` (90 s default) it pages `connectivity_down`
   and stops. `Fatal` (the venue will not redial) stops at once and pages

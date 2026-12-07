@@ -117,6 +117,24 @@ Any of these means the method has been left. Stop and return to step 3.
 - **Fix** proposed or made, and the measurement that shows it held.
 - **Not established**: what was not checked and why.
 
+## Sources
+
+What this method borrows, and from where.
+
+- The rule against fixing before a root cause, the red-flag list and the
+  stop after three failed fixes: obra/superpowers, `systematic-debugging`
+  (https://github.com/obra/superpowers/tree/main/skills/systematic-debugging).
+- Competing hypotheses written with their confirming and refuting evidence,
+  and evidence-strength labels: wshobson/agents, `parallel-debugging`
+  (https://github.com/wshobson/agents/tree/main/plugins/agent-teams/skills/parallel-debugging).
+- Stop the damage first, negative results count, do not latch onto a past
+  cause: Google SRE, "Effective Troubleshooting"
+  (https://sre.google/sre-book/effective-troubleshooting/).
+- Change one thing, keep an audit trail, check the plug: Agans, "Debugging:
+  The 9 Indispensable Rules".
+- Hypothesis, prediction, experiment, and shrinking a failing input:
+  Zeller, "The Debugging Book" (https://www.debuggingbook.org/).
+
 ## Gotchas
 
 1. The first error in the log is rarely the first thing that went wrong;

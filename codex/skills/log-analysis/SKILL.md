@@ -128,6 +128,16 @@ main context.
   it could or could not have been there.
 - No cause is asserted beyond what a line states.
 
+## Sources
+
+Filter first and normalise before counting follow rileyhilliard's
+`log-reader` agent
+(https://github.com/rileyhilliard/claude-essentials/tree/main/plugins/ce/agents).
+A search that returns only relevant lines with context, bounded output and
+a compact report from a reading subagent follow Anthropic's "Writing tools
+for agents" and "Effective context engineering for AI agents"
+(https://www.anthropic.com/engineering).
+
 ## Gotchas
 
 1. Grepping for `error` and reading the hits: the cause is usually at
