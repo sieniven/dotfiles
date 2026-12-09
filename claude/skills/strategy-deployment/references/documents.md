@@ -57,7 +57,8 @@ The cores a `!dedicated` profile names are a host decision: `just cores`
 prints the list to isolate with the SMT siblings, and choosing them (which
 physical cores, what stays housekeeping, what the siblings do) is
 `linux-cpu-isolation`. A dry boot prints one placement line per pinned
-thread under `pgd::engine::state`, so the layout is read before a launch.
+thread under `pgd::engine::state`, so the layout is read before a launch;
+it pins nothing itself.
 
 ## Before `dry_run: false`
 
@@ -142,6 +143,10 @@ binary it launched.
 
 The YAML matches the strategy repository's byte for byte; only comments
 change, to name the recipes here instead of the strategy repository's own.
+The README's Strategies table names the source repository; its checkout
+under `~/dev/strategy` may carry another name (the maker's examples match
+`strategy-mm-maker` at `628fc4a`). A copy falls behind as its original moves on:
+compare before relying on an example, and report each value that differs.
 So a change to a value is made in the strategy repository first, reviewed
 there, and then copied. State the source commit in the commit message
 here. After copying:

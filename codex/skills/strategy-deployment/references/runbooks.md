@@ -74,8 +74,14 @@ The store came back empty, so the node knows only what the venue states:
 positions arrive unpriced and any order still resting is adopted, not
 recognised. Before `just start`, compare the venue's open orders and
 positions with `just control <s> omsdump`, and cancel what rests from before
-with `just control <s> drain`. A planned reboot starts with `just term` for
-every node; `just reboot` refuses otherwise.
+with `just control <s> drain`. That recipe sends the plain drain, which
+reaches the node's own orders and the adopted ones the venue's echo marks as
+this node's; the wider `adopted: true` drain has no recipe. So an APEX
+document without a `label` gets nothing cancelled by it, and another
+program's orders on the account are never reached. The venues differ here:
+read "After a refused store" in engine-middleware's `docs/STRATEGY.md`. A
+planned reboot starts with `just term` for every node; `just reboot` refuses
+otherwise.
 
 ## A new binary
 
@@ -162,9 +168,10 @@ A rollback is a launch of the previous binary and the previous document.
 1. `just stop <s>`, `just term <s>`.
 2. The operator points `NODE_BIN` back at the previous build; the document
    is restored with `git revert` of the commit that changed it.
-3. If the store was carried forward, it must be carried back with the old
-   document (`--migrate-store` with that document), or the kept copy under
-   `kept-<stamp>/` put back by the operator. Say which before starting.
+3. If the store was carried forward, it is carried back with the old
+   document (`--migrate-store` with that document). The carry keeps the old
+   store under `kept-<stamp>/`, but putting it back by hand is not a
+   documented path: do not propose it as one.
 4. `just dry-boot`, `just preflight`, `just run`, the reads, then the
    operator's `just start`.
 

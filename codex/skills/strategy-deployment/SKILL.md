@@ -160,9 +160,10 @@ a time, never in a loop. What each recipe runs, writes and needs is in
   or non-executable `NODE_BIN`, a named core that is offline or not
   isolated, no core left for the unpinned threads, a launch record whose
   node still runs, and a pinned core another running node names.
-- `dry-boot` and `store-init` run unpinned and check no placement. The proof
-  of placement is `just check-node`, each pinned thread read back from the
-  running process against the isolated cores.
+- `dry-boot` and `store-init` run unpinned and check no placement. A dry
+  boot logs where the document would put each pinned thread and pins none.
+  The proof of placement is `just check-node`, each pinned thread read back
+  from the running process against the isolated cores.
 
 Every refusal with what resolves it, the launch record and the service's
 properties are in [references/launcher.md](references/launcher.md).
