@@ -50,7 +50,8 @@ perp-DEX order books. Each subdirectory groups independent git repos, named
   data. `engine-strategy-manager` is a control plane only, deliberately outside the
   execution path.
 - `strategy/` — trading strategies. `strategy-exchange-mm-hedger-bot` is the
-  self-contained Rust market-maker/hedger; the rest are Python on `tradingenginecs`.
+  self-contained Rust market-maker/hedger; nodes built on `engine-middleware` deploy
+  through `strategy-deployment`; the rest are Python on `tradingenginecs`.
 - `monitor/` — Prometheus/Grafana monitors, one repo per desk (market making, arb,
   portfolio NAV).
 - `system/` — supporting services: ledger, data platform, backtesting web UI.
@@ -157,6 +158,8 @@ strategy and monitor repos that trade on them today, `quant-trading-apex` or
   and `os-jitter-diagnosis` (proving a core quiet, attributing a stall).
   `low-latency-runtime-developer` preloads the first two and
   `host-isolation-implementer` the last two.
+- To deploy or operate an `engine-middleware` node: `strategy-deployment`. Its agent,
+  `strategy-deployment-implementer`, prepares and never starts or stops a node.
 
 ## Harness maintenance
 
