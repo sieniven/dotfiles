@@ -43,7 +43,8 @@ named `<group>-<name>`:
   unchanged on recorded data. `engine-strategy-manager` is a control plane
   only, deliberately outside the execution path.
 - `strategy/` — trading strategies. `strategy-exchange-mm-hedger-bot` is the
-  self-contained Rust market-maker/hedger; the rest are Python on
+  self-contained Rust market-maker/hedger; nodes built on `engine-middleware`
+  deploy through `strategy-deployment`; the rest are Python on
   `tradingenginecs`.
 - `monitor/` — Prometheus/Grafana monitors, one repo per desk (market making,
   arb, portfolio NAV).
@@ -170,6 +171,13 @@ adapters and the engine, strategy and monitor repos that trade on them today,
   triage); where it and AWS's `aws-cloudformation` skill differ, `cloudformation`
   and the repo win. The `infrastructure-implementer` role reads both and never
   applies a change.
+- For the host under a pinned node: `linux-cpu-isolation` (boot parameters,
+  interrupts, bootloaders, host scripts) and `os-jitter-diagnosis` (proving a
+  core quiet, attributing a stall). The `host-isolation-implementer` role reads
+  both and never changes a host.
+- To deploy or operate an `engine-middleware` node: `strategy-deployment`. The
+  `strategy-deployment-implementer` role reads it, prepares the deployment and
+  never starts or stops a node.
 
 ## Harness maintenance
 

@@ -425,6 +425,20 @@
       "model": "gpt-6-astra",
       "effort": "high",
       "read_only": true
+    },
+    {
+      "name": "strategy-deployment-implementer",
+      "source": "/Users/niven.sie/dev/dotfiles/claude/agents/strategy-deployment-implementer.md",
+      "model": "gpt-6-astra",
+      "effort": "high",
+      "read_only": false
+    },
+    {
+      "name": "host-isolation-implementer",
+      "source": "/Users/niven.sie/dev/dotfiles/claude/agents/host-isolation-implementer.md",
+      "model": "gpt-6-astra",
+      "effort": "high",
+      "read_only": false
     }
   ],
   "commands": [
@@ -1257,9 +1271,11 @@
     "lark-tech-doc",
     "launch-with-aws",
     "learn",
+    "linux-cpu-isolation",
     "live-trading-debugging",
     "log-analysis",
     "morning",
+    "os-jitter-diagnosis",
     "pdf",
     "pickup",
     "pptx",
@@ -1278,6 +1294,7 @@
     "rust",
     "signing-in-to-aws",
     "skill-comply",
+    "strategy-deployment",
     "xlayer",
     "xlayer-devnet",
     "xlsx"

@@ -21,7 +21,11 @@ reading it costs a node that is trading. Stamped at engine-middleware
 Every node writes `tracing` lines to stderr and nowhere else; the
 deployment decides where stderr goes. A strategy repo's `just run`
 copies it to `logs/<document>-<UTC start>.log`; a container deployment
-has it in the container's log; a unit has it in the journal. Ask where,
+has it in the container's log; a unit has it in the journal. A node run
+from `strategy-deployment` is a systemd service named for its strategy:
+`journalctl --unit=<strategy> --output=cat --no-pager` copies its log, and
+each run opens with the launcher's summary (document and binary sha256,
+profile, mask, `dry_run`); see the `strategy-deployment` skill. Ask where,
 for the node in question, before assuming.
 
 Every line has a target, `pgd::<crate>::<component>`:

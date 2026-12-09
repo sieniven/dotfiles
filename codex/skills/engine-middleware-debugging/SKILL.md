@@ -117,7 +117,7 @@ it there.
 
 | Source | Where | Cost to a live node |
 | --- | --- | --- |
-| stderr log | wherever the deployment collects it; `logs/<document>-<UTC start>.log` under a strategy repo's `just run` | none: read a copy |
+| stderr log | wherever the deployment collects it: the journal under the strategy's name for a `strategy-deployment` service; `logs/<document>-<UTC start>.log` under a strategy repo's `just run` | none: read a copy |
 | first-line alerts | the alert channel; and every alert is a line under `pgd::alert::alerts` | none |
 | metrics and fleet rules | Prometheus, the generated node and fleet dashboards | none |
 | control plane, off the engine thread | `GET /health`, `node.state`, `node.status`, `orders.*` reads, `positions.*`, `debug.omsdump` | one request each; ask first |
