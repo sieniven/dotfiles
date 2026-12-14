@@ -20,6 +20,9 @@ Follow this process:
    - Evidence standard: findings must survive adversarial verification
      (majority of independent skeptics) before being reported. Report
      confirmed findings only; note the discard count.
+   - A clean verdict is a claim too: "no defect in X" goes to its own
+     verifier, told to refute it and handed the properties it rests on,
+     before it is reported; it is the claim the user acts on.
    - Output: structured schemas between stages; final synthesis as a table
      or ranked list with file:line citations.
    - Prompts: every finder states the objective and why it matters, not only
