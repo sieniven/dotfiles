@@ -197,6 +197,12 @@ contract pairs with `InDoubt`, because a `Down` here re-dials every account
 and may fire the disconnect cancel; a kept place unheard past the bracket
 hold's bound (`tentative_reject_secs` + 2 × `heartbeat_secs`, 13 s) has its
 account re-dialled, counted `place_timeouts_redialed`, a ~14 s `Down`. A
+place with no answer at all on a live link has no clock: it stays
+`PendingNew` (the engine's `PlaceOverdue` fires once where the instrument sets
+`order_request_timeout_ms`, the source stating `Sent` after each write), and
+except on `CsHashkeyMena` and `CsHashkeyHk` (`cancels_unnamed`) a cancel of it
+waits for a venue id, is never sent and never reaches `CancelUnconfirmed`;
+only the venue naming it, a link death or a recovery ends it. A
 cancel refused `ORDER_NOT_FOUND`
 before its order confirmed is answered `UnknownOrder` and sent once more on
 the order's next word; `ACCESS_DENIED` reads as `UnknownOrder`.
@@ -258,11 +264,17 @@ order.
 `sends_per_second` (100): a place or an amend stops at 75, a cancel may
 spend all 100, and a test pins that no burst of places or amends can spend
 the cancels' share. A `rateLimitLoad` push is counted unknown and read no
-further (no exchange lists the capability). A `retryTimeNs` holds that account's
-places and amends until it passes, at most 60 s; one on a cancel is ignored
-and counted. A cancel the window refuses is restored by the engine and not
-sent again, so a stop drain past the window leaves the excess resting until
-`drain_timeout`.
+further (no exchange lists the capability). An exchange rate refusal
+(`RATE_LIMIT_EXCEEDED`, `RATE_LIMIT_BLOCKED_AFTER_EXCEEDED`) naming a
+`retryTimeNs`, of a place, an amend or a cancel, holds **every** send of that
+account, cancels included, for at most 60 s an arm, each later one arming it
+again with no total cap; only the stopping slice's cancels pass. So no
+strategy turn can pull its quotes on that account while it lasts, and after
+1.5 s the engine reports the withheld cancels `CancelUnconfirmed` and counts
+them toward `cancel_reject`, as if the venue were silent. The adapter's own
+limiter never sends one. A cancel the window or the hold refuses is a
+synthetic `RateLimited` and stays wanted in the engine, sent again on its
+interval (250 ms).
 
 **Instruments and accounts.** Every instrument on a `Cs*` source has exactly
 one entry under its source's `instruments`, matched by `symbol`: the venue

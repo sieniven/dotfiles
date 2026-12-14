@@ -16,6 +16,8 @@ items and artifact paths in a Codex handoff for resumption.
 
 Finders may return zero findings. Independently verify exact lines, concrete
 failures and surrounding guards. Only report claims meeting the approved
-threshold; include discard count. Prefer follow-ups over respawning. Collect
+threshold; include discard count. A clean verdict ("no defect in X") is a
+claim too: verify it independently, handed the properties it rests on, before
+reporting it. Prefer follow-ups over respawning. Collect
 all children and integrate every result before ending. Live trading state,
 exchange writes and production config are excluded.
