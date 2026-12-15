@@ -73,8 +73,9 @@ def changed_text(tool_input):
         old.append(tool_input.get("old_string") or "")
         new.append(tool_input.get("new_string") or "")
     for e in tool_input.get("edits") or []:
-        old.append(e.get("old_string") or "")
-        new.append(e.get("new_string") or "")
+        if isinstance(e, dict):
+            old.append(e.get("old_string") or "")
+            new.append(e.get("new_string") or "")
     if "content" in tool_input:
         new.append(tool_input.get("content") or "")
     return "\n".join(old), "\n".join(new)

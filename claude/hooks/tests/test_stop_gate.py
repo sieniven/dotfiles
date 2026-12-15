@@ -207,6 +207,27 @@ class StopGateTest(unittest.TestCase):
         self.assertNotIn("decision", self.stop(self.edited() + [say("Done."), say("This is unverified: no runner.")], stop_hook_active=True))
         self.assertEqual(self.gate_log(), [])
 
+    def test_odd_transcript_lines_never_switch_the_gate_off(self):
+        # The hook fails open, so a line it cannot read must be skipped, not thrown on:
+        # an exception here would end the turn unchecked.
+        odd = [
+            "a bare string", 7, None, [],
+            {"type": "assistant"}, {"type": "assistant", "message": None},
+            {"type": "assistant", "message": {"content": "a plain string reply"}},
+            {"type": "assistant", "message": {"content": [None, "s", {"type": "text"}, {"type": "tool_use", "name": "Agent", "input": None}]}},
+            {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "id": "b0", "input": {"command": None}}]}},
+            {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Edit", "id": "e0", "input": {"file_path": None, "edits": [None, {"new_string": None}]}}]}},
+            {"type": "user", "isMeta": True, "message": {"content": None}},
+            {"type": "user", "isMeta": True, "message": {"content": ["just a string", 5, None, {"type": "text"}]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "b0", "content": 42, "is_error": "yes"}]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "e0", "content": [{"type": "image"}, "s", None]}]}},
+        ]
+        for extra in odd:
+            for active in (False, True):
+                out = self.stop([user("change a"), extra] + self.edited()[1:] + [extra, say("Done.")], stop_hook_active=active)
+                self.assertEqual(out.get("decision"), None if active else "block", extra)
+        self.assertEqual(self.gate_log().count(("stop-gate:verify", "let-through")), len(odd))
+
     # -- stop-gate:needs ---------------------------------------------------
 
     REPORT = "READY-FOR-PAPER (rung 3)\nNEEDS: quant-trading-code-reviewer \u2014 src/quote.rs, src/risk.rs\n\n**What changed** ..."

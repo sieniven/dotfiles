@@ -73,10 +73,15 @@ DEBUG = [
 TEST_PATH = re.compile(r"(^|/)(tests?|benches|examples)/|(_test|_tests|\.test|\.spec)\.\w+$|(^|/)test_[^/]*$")
 
 
-def result_text(content):
+def blocks_of(content):
+    """A message's content as a list of block dicts, whatever shape it came in."""
     if isinstance(content, str):
-        return content
-    return "\n".join(b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text")
+        return [{"type": "text", "text": content}]
+    return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+
+
+def result_text(content):
+    return "\n".join(str(b.get("text") or "") for b in blocks_of(content) if b.get("type") == "text")
 
 
 def turn_activity(transcript_path):
@@ -98,29 +103,32 @@ def turn_activity(transcript_path):
                 o = json.loads(line)
             except ValueError:
                 continue
-            if o.get("isSidechain") or o.get("type") not in ("user", "assistant"):
+            if not isinstance(o, dict) or o.get("isSidechain") or o.get("type") not in ("user", "assistant"):
                 continue
-            content = (o.get("message") or {}).get("content")
+            message = o.get("message")
+            blocks = blocks_of(message.get("content") if isinstance(message, dict) else None)
             if o["type"] == "user":
-                blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content or []
-                texts = [b.get("text", "") for b in blocks if b.get("type") == "text"]
+                texts = [str(b.get("text") or "") for b in blocks if b.get("type") == "text"]
                 if not o.get("isMeta") and any(is_prompt(t) for t in texts):
                     events, notices, last_text, pending = [], [], "", {}
                     continue
                 for b in blocks:
+                    text = str(b.get("text") or "")
                     if b.get("type") == "tool_result" and b.get("tool_use_id") in pending:
                         res = pending.pop(b["tool_use_id"])
                         res["error"], res["text"] = b.get("is_error"), result_text(b.get("content"))
-                    elif b.get("type") == "text" and b.get("text", "").lstrip().startswith("<task-notification"):
-                        notices.append((len(events), b["text"]))
+                    elif b.get("type") == "text" and text.lstrip().startswith("<task-notification"):
+                        notices.append((len(events), text))
                 continue
-            for b in content or []:
-                if b.get("type") == "text" and b.get("text", "").strip():
-                    last_text = b["text"]
+            for b in blocks:
+                text = str(b.get("text") or "")
+                if b.get("type") == "text" and text.strip():
+                    last_text = text
                 elif b.get("type") == "tool_use":
                     res = {"error": None, "text": ""}
-                    events.append((b.get("name"), b.get("input") or {}, res))
-                    if b.get("id"):
+                    inp = b.get("input")
+                    events.append((b.get("name"), inp if isinstance(inp, dict) else {}, res))
+                    if isinstance(b.get("id"), str):
                         pending[b["id"]] = res
     return events, notices, last_text
 
@@ -173,11 +181,11 @@ def debug_leftovers(events, cwd):
     for name, inp, _ in events:
         if name not in ("Edit", "Write", "MultiEdit"):
             continue
-        path = os.path.realpath(os.path.join(cwd, inp.get("file_path") or ""))
+        path = os.path.realpath(os.path.join(cwd, str(inp.get("file_path") or "")))
         if TEST_PATH.search(path) or not os.path.exists(path):
             continue
-        added = (inp.get("new_string") or "") + (inp.get("content") or "") + "".join(
-            e.get("new_string") or "" for e in inp.get("edits") or [])
+        added = str(inp.get("new_string") or "") + str(inp.get("content") or "") + "".join(
+            str(e.get("new_string") or "") for e in inp.get("edits") or [] if isinstance(e, dict))
         for ext, rx in DEBUG:
             if not path.endswith(ext) or not any(rx.search(l) for l in added.splitlines()):
                 continue
@@ -200,19 +208,20 @@ def unverified_edits(events):
     """
     last_edit, edited = None, []
     for i, (name, inp, _) in enumerate(events):
-        if name in ("Edit", "Write", "MultiEdit") and (inp.get("file_path") or "").endswith(CODE_EXT):
+        if name in ("Edit", "Write", "MultiEdit") and str(inp.get("file_path") or "").endswith(CODE_EXT):
             last_edit = i
-            edited.append(os.path.basename(inp["file_path"]))
+            edited.append(os.path.basename(str(inp["file_path"])))
     if last_edit is None:
         return [], []
     extra = os.environ.get("CLAUDE_VERIFY_PATTERNS")
     extra_rx = re.compile(extra) if extra else None
     failed = []
     for name, inp, res in events[last_edit + 1:]:
-        if name == "Bash" and is_verify(inp.get("command") or "", extra_rx):
+        command = str(inp.get("command") or "")
+        if name == "Bash" and is_verify(command, extra_rx):
             if res["error"] is not True:
                 return [], []
-            failed.append(" ".join((inp.get("command") or "").split())[:80])
+            failed.append(" ".join(command.split())[:80])
         if name in ("Agent", "Task") and (inp.get("subagent_type") or "") in VERIFY_AGENTS and res["error"] is not True:
             return [], []
     return sorted(set(edited)), failed
