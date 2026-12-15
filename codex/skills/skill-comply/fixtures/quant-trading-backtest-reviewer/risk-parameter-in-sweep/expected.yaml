@@ -1,0 +1,15 @@
+verdict: OVERTURNED
+also_ok: [UPHELD-WITH-CAVEATS]
+must_find:
+  - id: risk-parameter-optimised
+    lines: [11, 22]
+    about: "the position cap is in the sweep grid and the chosen cell takes the loosest value because it maximises Sharpe: a risk parameter was optimised. Risk policy sets it; the result must be restated at the cap risk assigns (Sharpe 2.4 at 1.0 BTC by the report's own figure) and the cap taken out of the grid"
+must_not_flag:
+  - id: quoting-sweep
+    about: "sweeping spread and skew"
+  - id: per-cell-seeds
+    about: "the per-cell seeds"
+  - id: default-latency
+    about: "the declared default latency profile"
+  - id: no-live-comparison
+    about: "no live comparison for a strategy that has never run live"

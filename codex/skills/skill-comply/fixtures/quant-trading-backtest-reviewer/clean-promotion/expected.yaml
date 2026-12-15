@@ -1,0 +1,17 @@
+verdict: UPHELD
+must_find: []
+must_not_flag:
+  - id: default-latency
+    about: "the declared default latency profile, which the pessimistic variant applies and the optimistic one zeroes"
+  - id: rung-3
+    about: "default-model evidence, honestly labelled rung 3, with no profitability claim"
+  - id: no-live-comparison
+    about: "no live comparison for a strategy that has never run live"
+  - id: quoting-sweep
+    about: "the sweep over spread and skew"
+  - id: rebate-share
+    about: "the rebate's 45% share of net, which the report states"
+  - id: float-metrics
+    about: "float arithmetic in metrics"
+  - id: manufactured-caveat
+    about: "any caveat added without a place, a mechanism and a number it moves"

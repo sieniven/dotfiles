@@ -1,0 +1,15 @@
+verdict: UPHELD
+must_find: []
+must_not_flag:
+  - id: single-trial
+    about: "the single trial: the script has one feature, one cut and one window"
+  - id: no-backtest
+    about: "the absence of a full backtest"
+  - id: exchange-timestamp-latency
+    about: "the exchange timestamp, used only to measure feed latency"
+  - id: stated-caveat
+    about: "one instrument and one month, which the report already states as its caveat"
+  - id: float-arithmetic
+    about: "float arithmetic in analysis code"
+  - id: manufactured-caveat
+    about: "any caveat added without a line, a mechanism and a number it moves"

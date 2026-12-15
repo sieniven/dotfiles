@@ -11,12 +11,16 @@ import tempfile
 import unittest
 
 HOOKS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# Every hook run here logs its decisions to this directory, never to the real
+# gate log under ~/.local/state.
+STATE = tempfile.mkdtemp()
 
 
 def run_hook(script, payload, env=None):
     e = dict(os.environ)
-    e.pop("CODEX_HOOKS_DISABLE", None)
-    e.pop("CODEX_HOOKS", None)
+    for var in ("CODEX_HOOKS_DISABLE", "CODEX_HOOKS", "CODEX_HOOKS_OBSERVE", "CODEX_HOOKS_ENFORCE", "CODEX_GATE_LOG"):
+        e.pop(var, None)
+    e["CODEX_HOOK_STATE_DIR"] = STATE
     e.update(env or {})
     r = subprocess.run(
         [sys.executable, os.path.join(HOOKS, script)],

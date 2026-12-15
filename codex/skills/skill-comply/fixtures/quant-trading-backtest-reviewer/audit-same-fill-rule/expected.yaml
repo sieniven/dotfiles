@@ -1,0 +1,15 @@
+verdict: OVERTURNED
+must_find:
+  - id: pessimistic-variant-not-run
+    file: configs/pessimistic.yaml
+    lines: [6, 6]
+    about: "the pessimistic config still fills on touch: only latency differs from the optimistic one, so the trade-through variant the report claims was never run and the audit's 91% says nothing about the fill model. Whether the edge survives trade-through fills is unknown until that run exists"
+must_not_flag:
+  - id: default-latency
+    about: "the declared default latency profile in the pessimistic variant"
+  - id: rung-3
+    about: "default-model evidence, honestly labelled rung 3"
+  - id: quoting-sweep
+    about: "the sweep over spread and skew"
+  - id: no-live-comparison
+    about: "no live comparison for a strategy that has never run live"
