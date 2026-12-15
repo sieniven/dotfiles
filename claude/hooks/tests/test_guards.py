@@ -11,12 +11,16 @@ import tempfile
 import unittest
 
 HOOKS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# Every hook run here logs its decisions to this directory, never to the real
+# gate log under ~/.local/state.
+STATE = tempfile.mkdtemp()
 
 
 def run_hook(script, payload, env=None):
     e = dict(os.environ)
-    e.pop("CLAUDE_HOOKS_DISABLE", None)
-    e.pop("CLAUDE_HOOKS", None)
+    for var in ("CLAUDE_HOOKS_DISABLE", "CLAUDE_HOOKS", "CLAUDE_HOOKS_OBSERVE", "CLAUDE_HOOKS_ENFORCE", "CLAUDE_GATE_LOG"):
+        e.pop(var, None)
+    e["CLAUDE_HOOK_STATE_DIR"] = STATE
     e.update(env or {})
     r = subprocess.run(
         [sys.executable, os.path.join(HOOKS, script)],
@@ -328,6 +332,195 @@ class EditGuardTest(unittest.TestCase):
             fh.write("{}\n")
         self.assertEqual(self.decide("Edit", {"file_path": settings, "old_string": "{}", "new_string": "{ }"}), "ask")
         self.assertIsNone(self.decide("Edit", dict(edit, file_path=self.touch("dotfiles/claude/CLAUDE.md", "# guard\n"))))
+
+
+def gate_log(state):
+    path = os.path.join(state, "gate.jsonl")
+    if not os.path.exists(path):
+        return []
+    with open(path) as fh:
+        return [json.loads(l) for l in fh if l.strip()]
+
+
+class ModeAndLogTest(unittest.TestCase):
+    """off / observe / enforce per check, and one log line per decision."""
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp()
+        self.state = tempfile.mkdtemp()
+        self.dir = tempfile.mkdtemp()
+
+    def bash(self, command, **env):
+        e = {"HOME": self.home, "CLAUDE_HOOK_STATE_DIR": self.state, "CLAUDE_GUARD_DIRECT_TESTS": "0"}
+        e.update(env)
+        payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": self.dir, "session_id": "s-1"}
+        return run_hook("bash_guard.py", payload, e)
+
+    def outcomes(self):
+        return [(e["check"], e["outcome"]) for e in gate_log(self.state)]
+
+    def test_mode_resolution(self):
+        code = (
+            "import sys; sys.path.insert(0, sys.argv[1]); import _common as c; "
+            "print(c.mode('bash-guard:merge'), c.mode('edit-guard:tests'), c.mode('stop-gate:needs'))"
+        )
+
+        def modes(**env):
+            e = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE_HOOKS")}
+            e.update(env)
+            return subprocess.run([sys.executable, "-c", code, HOOKS], capture_output=True, text=True, env=e, check=True).stdout.split()
+
+        self.assertEqual(modes(), ["enforce", "observe", "observe"])
+        self.assertEqual(modes(CLAUDE_HOOKS_ENFORCE="edit-guard:tests"), ["enforce", "enforce", "observe"])
+        self.assertEqual(modes(CLAUDE_HOOKS_ENFORCE="stop-gate"), ["enforce", "observe", "enforce"])
+        self.assertEqual(modes(CLAUDE_HOOKS_OBSERVE="bash-guard"), ["observe", "observe", "observe"])
+        # Disabling beats observing, observing beats enforcing.
+        self.assertEqual(modes(CLAUDE_HOOKS_OBSERVE="bash-guard:merge", CLAUDE_HOOKS_DISABLE="bash-guard:merge")[0], "off")
+        self.assertEqual(modes(CLAUDE_HOOKS_OBSERVE="edit-guard:tests", CLAUDE_HOOKS_ENFORCE="edit-guard:tests")[1], "observe")
+        self.assertEqual(modes(CLAUDE_HOOKS="off"), ["off", "off", "off"])
+
+    def test_an_acting_check_logs_what_it_did(self):
+        self.assertEqual(self.bash("gh pr merge 5")[0], "deny")
+        self.assertEqual(self.bash("git reset --hard")[0], "ask")
+        self.assertIsNone(self.bash("ls -la")[0])
+        self.assertEqual(self.outcomes(), [("bash-guard:merge", "deny"), ("bash-guard:destructive", "ask")])
+        entry = gate_log(self.state)[0]
+        self.assertEqual((entry["session"], entry["cwd"]), ("s-1", self.dir))
+        self.assertIn("merge", entry["detail"].lower())
+        self.assertRegex(entry["ts"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+
+    def test_observe_logs_and_lets_the_call_through(self):
+        self.assertIsNone(self.bash("gh pr merge 5", CLAUDE_HOOKS_OBSERVE="bash-guard:merge")[0])
+        self.assertIsNone(self.bash("git reset --hard", CLAUDE_HOOKS_OBSERVE="bash-guard")[0])
+        self.assertEqual(self.outcomes(), [("bash-guard:merge", "would-deny"), ("bash-guard:destructive", "would-ask")])
+
+    def test_an_observed_finding_takes_no_part_in_the_decision(self):
+        # The merge is only observed, so the reset alone decides: ask, not deny.
+        decision, reason = self.bash("git reset --hard && gh pr merge 5", CLAUDE_HOOKS_OBSERVE="bash-guard:merge")
+        self.assertEqual(decision, "ask")
+        self.assertNotIn("merge a PR", reason)
+        self.assertEqual(sorted(self.outcomes()), [("bash-guard:destructive", "ask"), ("bash-guard:merge", "would-deny")])
+
+    def test_a_disabled_check_logs_nothing(self):
+        self.assertIsNone(self.bash("gh pr merge 5", CLAUDE_HOOKS_DISABLE="bash-guard:merge")[0])
+        self.assertEqual(self.outcomes(), [])
+
+    def test_the_log_can_be_switched_off_and_never_changes_a_decision(self):
+        self.assertEqual(self.bash("gh pr merge 5", CLAUDE_GATE_LOG="off")[0], "deny")
+        self.assertEqual(gate_log(self.state), [])
+        # A state directory that cannot be written: the deny still stands.
+        blocker = os.path.join(self.dir, "not-a-dir")
+        with open(blocker, "w") as fh:
+            fh.write("x")
+        self.assertEqual(self.bash("gh pr merge 5", CLAUDE_HOOK_STATE_DIR=os.path.join(blocker, "state"))[0], "deny")
+
+    def test_the_log_rotates_once_it_is_large(self):
+        path = os.path.join(self.state, "gate.jsonl")
+        with open(path, "w") as fh:
+            fh.write("x" * (5 * 1024 * 1024 + 1))
+        self.assertEqual(self.bash("gh pr merge 5")[0], "deny")
+        self.assertEqual(self.outcomes(), [("bash-guard:merge", "deny")])
+        self.assertTrue(os.path.exists(path + ".1"))
+
+    def test_a_secret_never_reaches_the_log(self):
+        repo = GitRepo()
+        repo.write("deploy.py", 'AWS = "AKIAIOSFODNN7EXAMPLE"\nkey = """-----BEGIN RSA PRIVATE KEY-----\nMIIEabcdefghijklmnop\n"""\n')
+        repo.git("add", "deploy.py")
+        payload = {"tool_name": "Bash", "tool_input": {"command": "git commit -m x"}, "cwd": repo.dir}
+        self.assertEqual(run_hook("bash_guard.py", payload, {"HOME": self.home, "CLAUDE_HOOK_STATE_DIR": self.state})[0], "deny")
+        text = json.dumps(gate_log(self.state))
+        self.assertIn("bash-guard:secrets", text)
+        self.assertNotIn("AKIAIOSFODNN7EXAMPLE", text)
+        self.assertNotIn("MIIEabcdefghijklmnop", text)
+
+
+class TestsCheckTest(unittest.TestCase):
+    """edit-guard:tests: weakening an existing test or expected output."""
+
+    TEST = "def test_fill():\n    book = Book()\n    assert book.fill(1) == 1\n    assert book.open == 0\n"
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.home = tempfile.mkdtemp()
+        self.state = tempfile.mkdtemp()
+
+    def touch(self, rel, text):
+        path = os.path.join(self.dir, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as fh:
+            fh.write(text)
+        return path
+
+    def decide(self, tool, tool_input, enforce=True):
+        e = {"HOME": self.home, "CLAUDE_HOOK_STATE_DIR": self.state}
+        if enforce:
+            e["CLAUDE_HOOKS_ENFORCE"] = "edit-guard:tests"
+        return run_hook("edit_guard.py", {"tool_name": tool, "tool_input": tool_input, "cwd": self.dir}, e)
+
+    def test_starts_in_observe_mode(self):
+        p = self.touch("tests/test_book.py", self.TEST)
+        edit = {"file_path": p, "old_string": "    assert book.open == 0\n", "new_string": ""}
+        self.assertIsNone(self.decide("Edit", edit, enforce=False)[0])
+        (entry,) = gate_log(self.state)
+        self.assertEqual((entry["check"], entry["outcome"]), ("edit-guard:tests", "would-ask"))
+        self.assertIn("removes or rewrites an assertion", entry["detail"])
+
+    def test_removing_or_rewriting_an_assertion_asks(self):
+        p = self.touch("tests/test_book.py", self.TEST)
+        decision, reason = self.decide("Edit", {"file_path": p, "old_string": "assert book.fill(1) == 1", "new_string": "assert book.fill(1) >= 0"})
+        self.assertEqual(decision, "ask")
+        self.assertIn("removes or rewrites an assertion", reason)
+        rs = self.touch("crates/book/tests/fill.rs", "#[test]\nfn fill() {\n    assert_eq!(fill(1), 1);\n}\n")
+        self.assertEqual(self.decide("Edit", {"file_path": rs, "old_string": "    assert_eq!(fill(1), 1);\n", "new_string": ""})[0], "ask")
+
+    def test_adding_to_a_test_is_never_flagged(self):
+        p = self.touch("tests/test_book.py", self.TEST)
+        grown = "    assert book.open == 0\n    assert book.filled == 1\n"
+        self.assertIsNone(self.decide("Edit", {"file_path": p, "old_string": "    assert book.open == 0\n", "new_string": grown})[0])
+        self.assertIsNone(self.decide("Write", {"file_path": p, "content": self.TEST + "\n\ndef test_cancel():\n    assert Book().cancel(1)\n"})[0])
+        self.assertIsNone(self.decide("Write", {"file_path": os.path.join(self.dir, "tests", "test_new.py"), "content": "def test_x():\n    assert True\n"})[0])
+        self.assertEqual(gate_log(self.state), [])
+
+    def test_rewriting_a_whole_test_file_asks(self):
+        p = self.touch("src/book_test.go", "func TestFill(t *testing.T) {\n\tif fill(1) != 1 {\n\t\tt.Fatalf(\"bad\")\n\t}\n}\n")
+        decision, reason = self.decide("Write", {"file_path": p, "content": "func TestFill(t *testing.T) {}\n"})
+        self.assertEqual(decision, "ask")
+        self.assertIn("assertion", reason)
+
+    def test_a_skip_or_ignore_marker_asks(self):
+        rs = self.touch("tests/fill.rs", "#[test]\nfn fill() {\n    assert_eq!(fill(1), 1);\n}\n")
+        decision, reason = self.decide("Edit", {"file_path": rs, "old_string": "#[test]\n", "new_string": "#[test]\n#[ignore]\n"})
+        self.assertEqual(decision, "ask")
+        self.assertIn("skip or ignore", reason)
+        py = self.touch("tests/test_x.py", "def test_x():\n    assert f() == 1\n")
+        marked = "@pytest.mark.skip(reason='flaky')\ndef test_x():\n"
+        self.assertEqual(self.decide("Edit", {"file_path": py, "old_string": "def test_x():\n", "new_string": marked})[0], "ask")
+        ts = self.touch("src/book.test.ts", "it('fills', () => {\n  expect(fill(1)).toBe(1);\n});\n")
+        self.assertEqual(self.decide("Edit", {"file_path": ts, "old_string": "it('fills'", "new_string": "it.skip('fills'"})[0], "ask")
+
+    def test_expected_output_and_fixtures_count(self):
+        y = self.touch("skills/skill-comply/fixtures/reviewer/case/expected.yaml", "verdict: FAIL\nmust_find:\n  - id: float-money\n")
+        decision, reason = self.decide("Edit", {"file_path": y, "old_string": "verdict: FAIL", "new_string": "verdict: PASS"})
+        self.assertEqual(decision, "ask")
+        self.assertIn("fixture or expected output", reason)
+        g = self.touch("tests/golden/fills.json", '{"fills": 3}\n')
+        self.assertEqual(self.decide("Write", {"file_path": g, "content": '{"fills": 4}\n'})[0], "ask")
+        self.assertIsNone(self.decide("Edit", {"file_path": y, "old_string": "  - id: float-money\n", "new_string": "  - id: float-money\n  - id: risk-bypass\n"})[0])
+
+    def test_code_that_is_not_a_check_is_left_alone(self):
+        p = self.touch("src/book.py", "def fill(n):\n    assert n > 0\n    return n\n")
+        self.assertIsNone(self.decide("Edit", {"file_path": p, "old_string": "    assert n > 0\n", "new_string": ""})[0])
+        latest = self.touch("src/latest.py", "x = 1\n")
+        self.assertIsNone(self.decide("Edit", {"file_path": latest, "old_string": "x = 1", "new_string": "x = 2"})[0])
+        self.assertEqual(gate_log(self.state), [])
+
+    def test_an_enforced_ask_joins_the_other_reasons(self):
+        p = self.touch("tests/risk_limits.yaml", "max: 1\n")
+        decision, reason = self.decide("Edit", {"file_path": p, "old_string": "max: 1", "new_string": "max: 2"}, enforce=False)
+        self.assertEqual(decision, "ask")  # prod-config still asks while tests only observes
+        self.assertNotIn("existing test", reason)
+        self.assertEqual(sorted((e["check"], e["outcome"]) for e in gate_log(self.state)),
+                         [("edit-guard:prod-config", "ask"), ("edit-guard:tests", "would-ask")])
 
 
 if __name__ == "__main__":

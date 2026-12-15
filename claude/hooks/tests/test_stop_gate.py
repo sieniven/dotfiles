@@ -31,8 +31,14 @@ def user(text):
     return {"type": "user", "message": {"role": "user", "content": text}}
 
 
-def tool(name, inp):
-    return {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "x", "name": name, "input": inp}]}}
+def tool(name, inp, tid="x"):
+    return {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": tid, "name": name, "input": inp}]}}
+
+
+def result(tid, text="", error=False):
+    """The tool_result Claude Code records for a call: is_error is True for a failed one."""
+    return {"type": "user", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": tid, "content": text, "is_error": error}]}}
 
 
 def say(text):
@@ -42,9 +48,11 @@ def say(text):
 class StopGateTest(unittest.TestCase):
     def setUp(self):
         self.repo = tempfile.mkdtemp()
-        self.env = dict(os.environ, CLAUDE_HOOK_STATE_DIR=tempfile.mkdtemp())
-        self.env.pop("CLAUDE_HOOKS_DISABLE", None)
-        self.env.pop("CLAUDE_VERIFY_PATTERNS", None)
+        self.state = tempfile.mkdtemp()
+        self.env = dict(os.environ, CLAUDE_HOOK_STATE_DIR=self.state)
+        for var in ("CLAUDE_HOOKS_DISABLE", "CLAUDE_HOOKS", "CLAUDE_HOOKS_OBSERVE", "CLAUDE_HOOKS_ENFORCE",
+                    "CLAUDE_GATE_LOG", "CLAUDE_VERIFY_PATTERNS"):
+            self.env.pop(var, None)
         self.transcript = os.path.join(tempfile.mkdtemp(), "t.jsonl")
 
     def write(self, rel, text):
@@ -125,6 +133,142 @@ class StopGateTest(unittest.TestCase):
         p = self.write("src/lib.rs", "pub fn a() {}\n")
         out = self.stop([user("x"), tool("Edit", {"file_path": p, "new_string": "b"}), say("Done.")], stop_hook_active=True)
         self.assertNotIn("decision", out)
+
+    def gate_log(self):
+        path = os.path.join(self.state, "gate.jsonl")
+        if not os.path.exists(path):
+            return []
+        with open(path) as fh:
+            return [(e["check"], e["outcome"]) for e in map(json.loads, fh)]
+
+    def edited(self):
+        p = self.write("src/lib.rs", "pub fn a() {}\n")
+        return [user("change a"), tool("Edit", {"file_path": p, "new_string": "b"})]
+
+    def test_a_failed_check_does_not_verify(self):
+        run = [tool("Bash", {"command": "cargo test -p x"}, "t1"), result("t1", "test result: FAILED. 1 failed", error=True)]
+        out = self.stop(self.edited() + run + [say("Done.")])
+        self.assertEqual(out.get("decision"), "block")
+        self.assertIn("failed", out["reason"])
+        self.assertIn("cargo test -p x", out["reason"])
+        self.assertEqual(self.gate_log(), [("stop-gate:verify", "block")])
+
+    def test_a_later_passing_check_verifies(self):
+        run = [tool("Bash", {"command": "cargo test"}, "t1"), result("t1", "FAILED", error=True),
+               tool("Bash", {"command": "cargo test"}, "t2"), result("t2", "ok. 3 passed")]
+        self.assertNotIn("decision", self.stop(self.edited() + run + [say("Done.")]))
+        # One green check after the last edit is enough, even if another one failed after it.
+        mixed = [tool("Bash", {"command": "cargo check"}, "t1"), result("t1", "Finished"),
+                 tool("Bash", {"command": "cargo test"}, "t2"), result("t2", "FAILED", error=True)]
+        self.assertNotIn("decision", self.stop(self.edited() + mixed + [say("Done.")]))
+        self.assertEqual(self.gate_log(), [])
+
+    def test_a_failed_check_that_is_not_a_verify_command_changes_nothing(self):
+        run = [tool("Bash", {"command": "cargo check"}, "t1"), result("t1", "Finished"),
+               tool("Bash", {"command": "ls nope"}, "t2"), result("t2", "No such file", error=True)]
+        self.assertNotIn("decision", self.stop(self.edited() + run + [say("Done.")]))
+
+    def test_saying_the_check_is_failing_passes(self):
+        run = [tool("Bash", {"command": "pytest -q"}, "t1"), result("t1", "1 failed", error=True)]
+        for reply in ["test_fill still fails: the venue double returns no ack.", "The build is broken on the feature branch; not fixed here.",
+                      "It does not pass yet.", "Left unverified: the runner refused the target."]:
+            self.assertNotIn("decision", self.stop(self.edited() + run + [say(reply)]), reply)
+        # "failing" excuses a check that failed, never one that was not run.
+        self.assertEqual(self.stop(self.edited() + [say("The old test was failing; fixed.")]).get("decision"), "block")
+
+    def test_an_unseen_outcome_counts_as_run(self):
+        # A background command's result arrives later: the transcript holds no failure to act on.
+        run = [tool("Bash", {"command": "cargo test", "run_in_background": True}, "t1")]
+        self.assertNotIn("decision", self.stop(self.edited() + run + [say("Done.")]))
+
+    def test_a_failed_verifying_agent_does_not_verify(self):
+        run = [tool("Agent", {"subagent_type": "implementer"}, "a1"), result("a1", "agent could not start", error=True)]
+        self.assertEqual(self.stop(self.edited() + run + [say("Done.")]).get("decision"), "block")
+        ok = [tool("Agent", {"subagent_type": "quant-trading-backtest-reviewer"}, "a1"), result("a1", "UPHELD")]
+        self.assertNotIn("decision", self.stop(self.edited() + ok + [say("Done.")]))
+
+    def test_observe_mode_logs_and_does_not_block(self):
+        self.env["CLAUDE_HOOKS_OBSERVE"] = "stop-gate:verify"
+        self.assertNotIn("decision", self.stop(self.edited() + [say("Done.")]))
+        self.assertEqual(self.gate_log(), [("stop-gate:verify", "would-block")])
+
+    def test_a_second_miss_is_logged_as_a_let_through(self):
+        turn = self.edited() + [say("Done."), {"type": "user", "isMeta": True, "message": {"role": "user", "content": "Stop hook feedback:\n[stop-gate] You changed code"}}]
+        self.assertNotIn("decision", self.stop(turn + [say("All good.")], stop_hook_active=True))
+        self.assertEqual(self.gate_log(), [("stop-gate:verify", "let-through")])
+        # Feedback recorded without the meta flag still belongs to the same turn.
+        turn[-1].pop("isMeta")
+        self.stop(turn + [say("All good.")], stop_hook_active=True)
+        self.assertEqual(self.gate_log(), [("stop-gate:verify", "let-through")] * 2)
+
+    def test_doing_what_the_gate_asked_is_not_a_let_through(self):
+        ran = [tool("Bash", {"command": "cargo check"}, "t1"), result("t1", "Finished")]
+        self.assertNotIn("decision", self.stop(self.edited() + [say("Done.")] + ran + [say("Checked.")], stop_hook_active=True))
+        self.assertNotIn("decision", self.stop(self.edited() + [say("Done."), say("This is unverified: no runner.")], stop_hook_active=True))
+        self.assertEqual(self.gate_log(), [])
+
+    # -- stop-gate:needs ---------------------------------------------------
+
+    REPORT = "READY-FOR-PAPER (rung 3)\nNEEDS: quant-trading-code-reviewer \u2014 src/quote.rs, src/risk.rs\n\n**What changed** ..."
+
+    def needs(self, entries, reply="Done.", enforce=True, **kw):
+        os.makedirs(os.path.join(self.repo, ".claude", "agents"), exist_ok=True)
+        for name in ("quant-trading-code-reviewer", "quant-trading-developer"):
+            with open(os.path.join(self.repo, ".claude", "agents", name + ".md"), "w") as fh:
+                fh.write("---\nname: %s\n---\n" % name)
+        self.env.pop("CLAUDE_HOOKS_ENFORCE", None)
+        if enforce:
+            self.env["CLAUDE_HOOKS_ENFORCE"] = "stop-gate:needs"
+        return self.stop([user("build the quoter")] + entries + [say(reply)], **kw)
+
+    def developer(self, report=None, tid="d1"):
+        return [tool("Agent", {"subagent_type": "quant-trading-developer", "prompt": "build it"}, tid), result(tid, report or self.REPORT)]
+
+    def test_an_owed_review_starts_in_observe_mode(self):
+        self.assertNotIn("decision", self.needs(self.developer(), enforce=False))
+        self.assertEqual(self.gate_log(), [("stop-gate:needs", "would-block")])
+
+    def test_an_owed_review_blocks_once_enforced(self):
+        out = self.needs(self.developer())
+        self.assertEqual(out.get("decision"), "block")
+        self.assertIn("NEEDS: quant-trading-code-reviewer \u2014 src/quote.rs, src/risk.rs", out["reason"])
+        self.assertEqual(self.gate_log(), [("stop-gate:needs", "block")])
+
+    def test_running_the_named_agent_afterwards_settles_it(self):
+        review = [tool("Agent", {"subagent_type": "quant-trading-code-reviewer"}, "r1"), result("r1", "PASS")]
+        self.assertNotIn("decision", self.needs(self.developer() + review))
+        # A review that ran before the report does not answer it.
+        self.assertEqual(self.needs(review + self.developer()).get("decision"), "block")
+
+    def test_naming_the_owed_agent_in_the_reply_settles_it(self):
+        reply = "Built; the quant-trading-code-reviewer review of src/quote.rs is still owed."
+        self.assertNotIn("decision", self.needs(self.developer(), reply=reply))
+
+    def test_report_shapes(self):
+        blocks = [{"type": "text", "text": "**Verdict**: NEEDS-WORK\n- **NEEDS:** `quant-trading-code-reviewer` - src/a.rs"}]
+        self.assertEqual(self.needs(self.developer(blocks)).get("decision"), "block")
+        for quiet in [
+            "ROOT CAUSE FOUND\nNEEDS-EVIDENCE: journalctl -u node --since today",  # a debugger's evidence request
+            "Put `NEEDS: quant-trading-code-reviewer \u2014 <files>` on the line after the Verdict.",  # prose about the format
+            "NEEDS: no-such-agent \u2014 anything",  # names nothing installed
+            "NEEDS: <agent> \u2014 <scope>",
+        ]:
+            self.assertNotIn("decision", self.needs(self.developer(quiet)), quiet)
+
+    def test_only_subagent_reports_are_read(self):
+        read = [tool("Read", {"file_path": "notes.md"}, "f1"), result("f1", self.REPORT)]
+        self.assertNotIn("decision", self.needs(read))
+
+    def test_a_background_agents_notification_is_read(self):
+        note = {"type": "user", "isMeta": True, "message": {"role": "user", "content": [
+            {"type": "text", "text": "<task-notification>\n<result>\n" + self.REPORT + "\n</result>\n</task-notification>"}]}}
+        started = [tool("Agent", {"subagent_type": "quant-trading-developer", "run_in_background": True}, "d1"), result("d1", "started")]
+        self.assertEqual(self.needs(started + [note]).get("decision"), "block")
+        review = [tool("Agent", {"subagent_type": "quant-trading-code-reviewer"}, "r1"), result("r1", "PASS")]
+        self.assertNotIn("decision", self.needs(started + [note] + review))
+
+    def test_an_owed_review_from_an_earlier_turn_is_out_of_scope(self):
+        self.assertNotIn("decision", self.needs(self.developer() + [say("built"), user("thanks")]))
 
     def test_debug_leftovers(self):
         p = self.write("src/lib.rs", "pub fn a() {\n    dbg!(1);\n}\n")

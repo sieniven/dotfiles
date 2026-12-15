@@ -9,12 +9,19 @@ Runs when Claude is about to end its turn:
            leftovers: dbg!, todo!, unimplemented!, breakpoint(), pdb,
            console.log, debugger.
   verify   blocks once if code was edited this turn and no build/test/lint
-           command (or verifying subagent) ran after the last edit, unless the
-           final reply already says the change is unverified.
+           command (or verifying subagent) succeeded after the last edit,
+           unless the final reply already says the change is unverified. A
+           check that ran and failed does not count; the reply may instead
+           say that it is failing.
+  needs    a subagent report asked for another agent on a `NEEDS: <agent> —
+           <scope>` line and that agent did not run afterwards, unless the
+           final reply names the agent as still owed. Starts in observe mode
+           (logged, never blocking) until CLAUDE_HOOKS_ENFORCE names it.
 
 Blocking returns {"decision": "block"} so Claude continues and either runs
 the check or states plainly that it did not. With `stop_hook_active` set
-(Claude is already continuing because of this hook) it never blocks again.
+(Claude is already continuing because of this hook) it never blocks again:
+whatever is still open then is logged as `let-through`.
 
 Extra verification commands: CLAUDE_VERIFY_PATTERNS (a regex), e.g. the
 machine's named-test runner.
@@ -27,7 +34,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _common import emit, enabled, run  # noqa: E402
+from _common import decide, emit, log_decision, mode, run  # noqa: E402
 from format_tracker import formatter, load, save  # noqa: E402
 from session_handoff import is_prompt  # noqa: E402
 
@@ -43,11 +50,21 @@ VERIFY = re.compile(
     r"|forge\s+(test|build)|tox|nox|bazel\s+(test|build)|shellcheck|bash\s+-n"
     r"|git\s+(-C\s+\S+\s+)?hook\s+run\s+pre-commit|(just|make|task|npm\s+run|pnpm(\s+run)?|yarn(\s+run)?)\s+pre-commit\b)"
 )
-VERIFY_AGENTS = {"implementer", "verifier", "quant-trading-developer", "blockchain-unit-test", "quant-trading-code-reviewer"}
+VERIFY_AGENTS = {
+    "implementer", "verifier", "quant-trading-developer", "blockchain-unit-test", "quant-trading-code-reviewer",
+    "quant-trading-research-reviewer", "quant-trading-backtest-reviewer",
+}
 ACK = re.compile(
     r"(?i)\b(unverified|not\s+(yet\s+)?(run|tested|verified|built)|didn'?t\s+(run|test|build)|did\s+not\s+(run|test|build)"
     r"|haven'?t\s+(run|tested|built)|have\s+not\s+(run|tested|built)|could\s?n[o']t\s+(run|test|build)|no\s+tests?\s+(were\s+)?run)\b"
 )
+# Accepted in place of ACK when a check ran after the last edit and failed.
+FAIL_ACK = re.compile(
+    r"(?i)\b(fail(s|ed|ing|ure|ures)?|still\s+(red|broken)|not\s+passing|broken"
+    r"|(does|did|do)(\s?n[o']t|\s+not)\s+(pass|build|compile))\b"
+)
+# `NEEDS: <agent> — <scope>` at the start of a line; `NEEDS-EVIDENCE:` is not one.
+NEEDS = re.compile(r"(?m)^[\s>*_`-]*NEEDS\**\s*:\**\s*`?([a-z][a-z0-9-]+)`?[ \t]*(?:[\u2014\u2013-]+[ \t]*(.*))?$")
 DEBUG = [
     (".rs", re.compile(r"\b(dbg!\(|todo!\(|unimplemented!\()")),
     (".py", re.compile(r"^\s*(breakpoint\(\)|import\s+i?pdb\b|(i?pdb\.)?set_trace\()")),
@@ -56,11 +73,25 @@ DEBUG = [
 TEST_PATH = re.compile(r"(^|/)(tests?|benches|examples)/|(_test|_tests|\.test|\.spec)\.\w+$|(^|/)test_[^/]*$")
 
 
+def result_text(content):
+    if isinstance(content, str):
+        return content
+    return "\n".join(b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text")
+
+
 def turn_activity(transcript_path):
-    """Events since the last real user prompt, in order."""
-    events, last_text = [], ""
+    """Tool calls since the last real user prompt, in order.
+
+    Returns (events, notices, last_text). An event is (tool name, input,
+    result); `result["error"]` is True for a failed call, False for a
+    successful one and None while no result has been seen (a background
+    command, or a tool that does not report one), and `result["text"]` is
+    what the tool returned. A notice is (number of events before it, text) for
+    a background agent's report delivered as a task notification.
+    """
+    events, notices, last_text, pending = [], [], "", {}
     if not transcript_path or not os.path.exists(transcript_path):
-        return events, last_text
+        return events, notices, last_text
     with open(transcript_path, encoding="utf-8", errors="replace") as fh:
         for line in fh:
             try:
@@ -71,17 +102,27 @@ def turn_activity(transcript_path):
                 continue
             content = (o.get("message") or {}).get("content")
             if o["type"] == "user":
-                texts = [content] if isinstance(content, str) else [
-                    b.get("text", "") for b in content or [] if b.get("type") == "text"]
+                blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content or []
+                texts = [b.get("text", "") for b in blocks if b.get("type") == "text"]
                 if not o.get("isMeta") and any(is_prompt(t) for t in texts):
-                    events, last_text = [], ""
+                    events, notices, last_text, pending = [], [], "", {}
+                    continue
+                for b in blocks:
+                    if b.get("type") == "tool_result" and b.get("tool_use_id") in pending:
+                        res = pending.pop(b["tool_use_id"])
+                        res["error"], res["text"] = b.get("is_error"), result_text(b.get("content"))
+                    elif b.get("type") == "text" and b.get("text", "").lstrip().startswith("<task-notification"):
+                        notices.append((len(events), b["text"]))
                 continue
             for b in content or []:
                 if b.get("type") == "text" and b.get("text", "").strip():
                     last_text = b["text"]
                 elif b.get("type") == "tool_use":
-                    events.append((b.get("name"), b.get("input") or {}))
-    return events, last_text
+                    res = {"error": None, "text": ""}
+                    events.append((b.get("name"), b.get("input") or {}, res))
+                    if b.get("id"):
+                        pending[b["id"]] = res
+    return events, notices, last_text
 
 
 def is_verify(cmd, extra_rx):
@@ -129,7 +170,7 @@ def run_formatters(session_id, cwd):
 
 def debug_leftovers(events, cwd):
     found = []
-    for name, inp in events:
+    for name, inp, _ in events:
         if name not in ("Edit", "Write", "MultiEdit"):
             continue
         path = os.path.realpath(os.path.join(cwd, inp.get("file_path") or ""))
@@ -150,49 +191,105 @@ def debug_leftovers(events, cwd):
 
 
 def unverified_edits(events):
+    """(files, failed): code edited this turn that no successful check covers.
+
+    `failed` holds the checks that ran after the last edit and failed; with
+    none, nothing ran at all. Empty `files` means a check succeeded. A check
+    whose outcome was not seen counts as run: the transcript shows a failure
+    only where the tool reported one.
+    """
     last_edit, edited = None, []
-    for i, (name, inp) in enumerate(events):
+    for i, (name, inp, _) in enumerate(events):
         if name in ("Edit", "Write", "MultiEdit") and (inp.get("file_path") or "").endswith(CODE_EXT):
             last_edit = i
             edited.append(os.path.basename(inp["file_path"]))
     if last_edit is None:
-        return []
+        return [], []
     extra = os.environ.get("CLAUDE_VERIFY_PATTERNS")
     extra_rx = re.compile(extra) if extra else None
-    for name, inp in events[last_edit + 1:]:
-        if name == "Bash":
-            if is_verify(inp.get("command") or "", extra_rx):
-                return []
-        if name in ("Agent", "Task") and (inp.get("subagent_type") or "") in VERIFY_AGENTS:
-            return []
-    return sorted(set(edited))
+    failed = []
+    for name, inp, res in events[last_edit + 1:]:
+        if name == "Bash" and is_verify(inp.get("command") or "", extra_rx):
+            if res["error"] is not True:
+                return [], []
+            failed.append(" ".join((inp.get("command") or "").split())[:80])
+        if name in ("Agent", "Task") and (inp.get("subagent_type") or "") in VERIFY_AGENTS and res["error"] is not True:
+            return [], []
+    return sorted(set(edited)), failed
+
+
+def agent_exists(name, cwd):
+    return any(
+        os.path.exists(os.path.join(d, name + ".md"))
+        for d in (os.path.join(cwd, ".claude", "agents"), os.path.join(os.path.expanduser("~"), ".claude", "agents"))
+    )
+
+
+def owed_reviews(events, notices, cwd):
+    """(agent, scope) for each `NEEDS:` line in this turn's subagent reports
+    whose agent did not run after the report came back."""
+    asks = []
+    for i, (name, _, res) in enumerate(events):
+        if name in ("Agent", "Task"):
+            asks += [(i + 1, m.group(1), (m.group(2) or "").strip()) for m in NEEDS.finditer(res["text"])]
+    for at, text in notices:
+        asks += [(at, m.group(1), (m.group(2) or "").strip()) for m in NEEDS.finditer(text)]
+    owed = []
+    for after, agent, scope in asks:
+        if any(a == agent for a, _ in owed) or not agent_exists(agent, cwd):
+            continue
+        if not any(n in ("Agent", "Task") and (inp.get("subagent_type") or "") == agent for n, inp, _ in events[after:]):
+            owed.append((agent, scope))
+    return owed
 
 
 def main(payload):
     cwd = payload.get("cwd") or os.getcwd()
     sid = payload.get("session_id")
-    messages, reasons = [], []
+    messages, problems = [], []
 
-    if enabled(HOOK + ":format"):
+    if mode(HOOK + ":format") != "off":
         changed = run_formatters(sid, cwd)
         if changed:
             messages.append("[stop-gate] formatted %d edited file(s): %s" % (
                 len(changed), ", ".join(os.path.basename(p) for p in changed)))
 
-    if not payload.get("stop_hook_active"):
-        events, last_text = turn_activity(payload.get("transcript_path"))
-        if enabled(HOOK + ":debug"):
-            leftovers = debug_leftovers(events, cwd)
-            if leftovers:
-                reasons.append("Debug leftovers in code edited this turn: %s. Remove them, or say in your reply why they stay." % "; ".join(leftovers[:8]))
-        if enabled(HOOK + ":verify") and not ACK.search(last_text or ""):
-            files = unverified_edits(events)
-            if files:
-                reasons.append(
-                    "You changed code this turn (%s) and nothing built, tested or linted it after the last edit. "
-                    "Run the narrowest check that covers the change (through the machine's test runner where one is "
-                    "prescribed), or state plainly in your reply that it is unverified and why." % ", ".join(files[:6])
-                )
+    events, notices, last_text = turn_activity(payload.get("transcript_path"))
+    last_text = last_text or ""
+    if mode(HOOK + ":debug") != "off":
+        leftovers = debug_leftovers(events, cwd)
+        if leftovers:
+            problems.append((HOOK + ":debug", "Debug leftovers in code edited this turn: %s. Remove them, or say in your reply why they stay." % "; ".join(leftovers[:8])))
+    if mode(HOOK + ":verify") != "off" and not ACK.search(last_text):
+        files, failed = unverified_edits(events)
+        if files and failed and not FAIL_ACK.search(last_text):
+            problems.append((HOOK + ":verify", (
+                "You changed code this turn (%s) and every check run after the last edit failed (`%s`). "
+                "Fix it and run the check again, or say plainly in your reply that it is failing and why."
+                % (", ".join(files[:6]), failed[-1]))))
+        elif files and not failed:
+            problems.append((HOOK + ":verify", (
+                "You changed code this turn (%s) and nothing built, tested or linted it after the last edit. "
+                "Run the narrowest check that covers the change (through the machine's test runner where one is "
+                "prescribed), or state plainly in your reply that it is unverified and why." % ", ".join(files[:6]))))
+    if mode(HOOK + ":needs") != "off":
+        for agent, scope in owed_reviews(events, notices, cwd):
+            if agent in last_text:
+                continue
+            problems.append((HOOK + ":needs", (
+                "A subagent report asked for `NEEDS: %s%s` and `%s` did not run afterwards. Run it on that scope "
+                "before accepting the work, or say in your reply that the %s review is still owed."
+                % (agent, " \u2014 " + scope[:120] if scope else "", agent, agent))))
+
+    reasons = []
+    if payload.get("stop_hook_active"):
+        # Already sent back once: never hold the turn again, but record what
+        # was still open so the gate's let-throughs can be counted.
+        for check, msg in problems:
+            if mode(check) == "enforce":
+                log_decision(check, "let-through", msg, payload)
+    else:
+        reasons = [msg for check, msg in problems if decide(check, "block", msg, payload)]
 
     out = {}
     if messages:
