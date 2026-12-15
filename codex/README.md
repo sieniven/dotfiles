@@ -104,6 +104,22 @@ model capabilities. Both slugs were verified in the local account model catalog.
 | Synced morning/research/memory | Portable workflows with explicit unavailable-source/tool behavior |
 | Broad Bash permission globs | Workspace sandbox with on-request approvals, narrow native prefixes and guards; arbitrary interpreters are not broadly pre-approved |
 
+**Modes and the gate log:** every check is `off`, `observe` or `enforce`
+(`CODEX_HOOKS_DISABLE`, `CODEX_HOOKS_OBSERVE`, `CODEX_HOOKS_ENFORCE`). A check
+that acts writes one line to `gate.jsonl` under the hook state directory; one
+in observe mode writes what it would have done and lets the call through; a
+Stop block still open on the second try is a `let-through`.
+`python3 ~/.codex/scripts/gate_log.py` prints the counts per check and names
+the quiet ones. `edit-guard:tests` (an edit that removes or rewrites lines of
+an existing test, fixture or expected output, or adds a skip marker) starts in
+observe mode. The Claude harness's `stop-gate:needs` is not ported: the
+activity record holds no subagent reports to read a `NEEDS:` line from.
+
+The two reviewer roles, `quant-trading-research-reviewer` and
+`quant-trading-backtest-reviewer`, run without the read-only sandbox because
+they write their rerun's output to scratch; not editing the work under review
+is an instruction there, not a sandbox rule.
+
 **Approval-required hooks:** Codex currently parses but does not support
 `PreToolUse permissionDecision: ask`. This port returns `deny` and a pending
 request id. The user can review and approve that exact operation once:

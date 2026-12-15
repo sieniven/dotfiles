@@ -8,14 +8,40 @@ wedge the session.
 Runtime switches (environment):
   CLAUDE_HOOKS=off                  disable every hook here
   CLAUDE_HOOKS_DISABLE=a,b:c        disable hook ids or single check ids
+  CLAUDE_HOOKS_OBSERVE=a,b:c        log what these would have done; never act
+  CLAUDE_HOOKS_ENFORCE=a,b:c        let a check that starts in observe mode act
+  CLAUDE_GATE_LOG=off               stop writing the decision log
+
+Every check is in one of three modes: off, observe or enforce. A check that
+acts writes one line to the decision log (`gate.jsonl` in the state
+directory); a check in observe mode writes the line it would have acted on
+and lets the call through. New checks are listed in OBSERVE_BY_DEFAULT until
+their log has been read: every line there is either a real catch or a false
+alarm to fix before the check is allowed to act.
 """
 
 import json
 import os
 import sys
+import time
 import traceback
 
 MAX_STDIN = 1024 * 1024
+MAX_GATE_LOG = 5 * 1024 * 1024
+MAX_DETAIL = 300
+# Checks that log and never act until named in CLAUDE_HOOKS_ENFORCE. Promote
+# one by deleting it from this set once its log lines are real catches.
+OBSERVE_BY_DEFAULT = {"edit-guard:tests", "stop-gate:needs"}
+OBSERVED = {"deny": "would-deny", "ask": "would-ask", "block": "would-block"}
+# Every check that writes to the gate log. scripts/gate_log.py reads this to
+# name the checks that stayed quiet; a test keeps it equal to the hooks' own ids.
+CHECKS = (
+    "bash-guard:merge", "bash-guard:nohup", "bash-guard:pkill-f", "bash-guard:no-verify", "bash-guard:force-push",
+    "bash-guard:direct-tests", "bash-guard:destructive", "bash-guard:secrets", "bash-guard:conflict-markers",
+    "bash-guard:remote",
+    "edit-guard:lint-config", "edit-guard:secrets", "edit-guard:prod-config", "edit-guard:harness", "edit-guard:tests",
+    "stop-gate:debug", "stop-gate:verify", "stop-gate:needs",
+)
 
 
 def read_input():
@@ -25,8 +51,16 @@ def read_input():
     return json.loads(raw)
 
 
+def _id_set(var):
+    return {x.strip() for x in os.environ.get(var, "").split(",") if x.strip()}
+
+
 def _disabled_set():
-    return {x.strip() for x in os.environ.get("CLAUDE_HOOKS_DISABLE", "").split(",") if x.strip()}
+    return _id_set("CLAUDE_HOOKS_DISABLE")
+
+
+def _listed(check_id, ids):
+    return check_id in ids or check_id.split(":", 1)[0] in ids
 
 
 def hooks_off():
@@ -44,6 +78,67 @@ def enabled(check_id):
     disabled = _disabled_set()
     hook_id = check_id.split(":", 1)[0]
     return check_id not in disabled and hook_id not in disabled
+
+
+def mode(check_id):
+    """"off", "observe" or "enforce" for `hook-id:check`.
+
+    Disabling wins over observing, and observing wins over enforcing, so a
+    check named in two lists takes the quieter one.
+    """
+    if not enabled(check_id):
+        return "off"
+    if _listed(check_id, _id_set("CLAUDE_HOOKS_OBSERVE")):
+        return "observe"
+    if check_id in OBSERVE_BY_DEFAULT and not _listed(check_id, _id_set("CLAUDE_HOOKS_ENFORCE")):
+        return "observe"
+    return "enforce"
+
+
+def gate_log_path():
+    return os.path.join(state_dir(), "gate.jsonl")
+
+
+def log_decision(check_id, outcome, detail="", payload=None):
+    """Append one decision to the gate log. Never raises: a log that cannot
+    be written must not change what a hook decides.
+
+    `outcome` is what the check did (deny, ask, block), what it would have
+    done in observe mode (would-deny, would-ask, would-block), or
+    `let-through` for a Stop block that was still open on the second try.
+    """
+    if os.environ.get("CLAUDE_GATE_LOG", "").lower() in ("0", "off", "false", "disabled"):
+        return
+    payload = payload or {}
+    entry = {
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "check": check_id,
+        "outcome": outcome,
+        "session": payload.get("session_id") or "",
+        "cwd": payload.get("cwd") or "",
+        "detail": " ".join(str(detail).split())[:MAX_DETAIL],
+    }
+    try:
+        path = gate_log_path()
+        if os.path.exists(path) and os.path.getsize(path) > MAX_GATE_LOG:
+            os.replace(path, path + ".1")
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
+def decide(check_id, action, detail, payload=None):
+    """Log one finding and say whether the check may act on it.
+
+    `action` is deny, ask or block. Returns True when the check is in enforce
+    mode; in observe mode the would-be action is logged and False comes back.
+    """
+    current = mode(check_id)
+    if current == "off":
+        return False
+    log_decision(check_id, action if current == "enforce" else OBSERVED.get(action, action), detail, payload)
+    return current == "enforce"
 
 
 def emit(obj):

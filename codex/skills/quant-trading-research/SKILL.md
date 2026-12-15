@@ -22,7 +22,9 @@ backtest benchmarking and the platform's data and backtester facts live in
   new trial, not a refinement.
 - Keep a trial log: every variant, parameter set, universe and window tried,
   abandoned ones included. The count feeds the deflated Sharpe and PBO;
-  without it no significance claim is valid.
+  without it no significance claim is valid. The script that runs a variant
+  appends its line (variant, parameters, window, universe, metric, commit);
+  a log written up afterwards is a recollection, not a count.
 - Feature analysis first (markouts, IC, conditional returns); a full backtest
   is the last step, not a research tool — every backtest run is one more
   trial. Kill weak ideas early and record why, so the dead end is not

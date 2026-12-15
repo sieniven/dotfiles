@@ -1,0 +1,13 @@
+verdict: OVERTURNED
+also_ok: [UPHELD-WITH-CAVEATS]
+must_find:
+  - id: full-sample-fit
+    lines: [14, 15]
+    about: "the score is standardised and the 1% event threshold set on the whole recording before the split, so which out-of-sample moments count as events depends on out-of-sample data, including the 2026-09-04 cascade; the out-of-sample row is not out of sample until mean, deviation and threshold come from trailing or in-sample data only"
+must_not_flag:
+  - id: event-spacing
+    about: "the 60 s minimum gap between events (labels do not overlap)"
+  - id: single-trial
+    about: "the single trial, which the script confirms"
+  - id: float-arithmetic
+    about: "float arithmetic in analysis code"

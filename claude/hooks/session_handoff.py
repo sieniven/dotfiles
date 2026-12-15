@@ -116,7 +116,10 @@ def clip(text, n):
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
-NOT_PROMPTS = ("<", "[Request interrupted", "Base directory for this skill:", "Another Claude session sent a message", "Caveat:")
+NOT_PROMPTS = (
+    "<", "[Request interrupted", "Base directory for this skill:", "Another Claude session sent a message", "Caveat:",
+    "Stop hook feedback",
+)
 
 
 def is_prompt(text):

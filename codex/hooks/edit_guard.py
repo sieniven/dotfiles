@@ -15,6 +15,11 @@ Checks (ids for CODEX_HOOKS_DISABLE, prefixed `edit-guard:`):
   harness      ~/.codex/config.toml and the hooks themselves, resolved through
                symlinks so a hooks/ directory linked into a dotfiles checkout
                is guarded under either path
+  tests        an existing test, or a fixture, golden or expected-output file,
+               whose existing lines the edit removes or rewrites, or that gains
+               a skip or ignore marker. Adding lines is never flagged. Starts in
+               observe mode (logged, never asked) until CODEX_HOOKS_ENFORCE
+               names it
 """
 
 import fnmatch
@@ -23,7 +28,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _common import enabled, pre_tool_decision, run  # noqa: E402
+from _common import decide, pre_tool_decision, run  # noqa: E402
 from patches import edits  # noqa: E402
 
 HOOK = "edit-guard"
@@ -49,6 +54,17 @@ SECRET_FILES = [".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa", 
 SECRET_OK = [".env.example", ".env.sample", ".env.template"]
 CONFIG_EXT = (".toml", ".yaml", ".yml", ".json", ".ini", ".cfg", ".conf", ".env")
 PROD_NAME = re.compile(r"(?i)(^|[._\-/])(prod|production|live|mainnet|risk|limits?)([._\-/]|$)")
+TEST_FILE = re.compile(
+    r"(^|/)(tests?|__tests__)/|(_test|_tests|\.test|\.spec)\.\w+$|(^|/)test_[^/]*\.\w+$|(^|/)conftest\.py$"
+)
+CHECK_DATA = re.compile(
+    r"(^|/)(fixtures?|goldens?|snapshots?|__snapshots__|testdata|expected)/|(^|/)expected\.\w+$|\.(golden|snap)$"
+)
+SKIP_MARK = re.compile(
+    r"#\[ignore|@pytest\.mark\.(skip|xfail)|@unittest\.(skip|expectedFailure)|\b(it|test|describe)\.(skip|todo)\("
+    r"|\bx(it|describe)\(|\bt\.Skip(f|Now)?\(|pytest\.skip\("
+)
+ASSERTION = re.compile(r"\bassert\w*!?\s*[\(\s]|\bself\.assert\w+\(|\bexpect\w*\(|\brequire\.\w+\(|\bt\.(Fatal|Error)f?\(|\bshould\b")
 
 
 def changed_text(tool_input):
@@ -58,8 +74,9 @@ def changed_text(tool_input):
         old.append(tool_input.get("old_string") or "")
         new.append(tool_input.get("new_string") or "")
     for e in tool_input.get("edits") or []:
-        old.append(e.get("old_string") or "")
-        new.append(e.get("new_string") or "")
+        if isinstance(e, dict):
+            old.append(e.get("old_string") or "")
+            new.append(e.get("new_string") or "")
     if "content" in tool_input:
         new.append(tool_input.get("content") or "")
     return "\n".join(old), "\n".join(new)
@@ -71,6 +88,17 @@ def file_text(path):
             return fh.read(2 * 1024 * 1024)
     except OSError:
         return ""
+
+
+def weakened(old, new):
+    """How an edit weakens an existing check, or "" when it only adds to it."""
+    if len(SKIP_MARK.findall(new)) > len(SKIP_MARK.findall(old)):
+        return "adds a skip or ignore marker"
+    kept = {l.strip() for l in new.splitlines()}
+    removed = [l for l in old.splitlines() if l.strip() and l.strip() not in kept]
+    if any(ASSERTION.search(l) for l in removed):
+        return "removes or rewrites an assertion"
+    return "changes existing lines" if removed else ""
 
 
 def check_file(payload):
@@ -86,11 +114,10 @@ def check_file(payload):
     old, new = changed_text(tool_input)
     if payload.get("tool_name") == "Write":
         old = file_text(full)
-    reasons = []
+    findings = []
 
     def flag(check, msg):
-        if enabled("%s:%s" % (HOOK, check)):
-            reasons.append(msg)
+        findings.append(("%s:%s" % (HOOK, check), msg))
 
     if any(fnmatch.fnmatch(name, p) for p in LINT_CONFIGS):
         flag("lint-config", "`%s` is linter/formatter config. Fix the code rather than loosening the check, unless the user asked for a config change." % name)
@@ -113,13 +140,23 @@ def check_file(payload):
     if full == HARNESS_SETTINGS or full.startswith(HARNESS_HOOKS + os.sep):
         flag("harness", "This edits the Codex harness (settings or guard hooks).")
 
-    return reasons
+    root = os.path.realpath(cwd)
+    rel = os.path.relpath(full, root) if full.startswith(root + os.sep) else full
+    is_test, is_data = TEST_FILE.search(rel), CHECK_DATA.search(rel)
+    if is_test or is_data:
+        how = weakened(old, new)
+        if how:
+            flag("tests", "`%s` is an existing %s and this edit %s. Change the code under test, not the check; if the check itself is wrong, say so before editing it." % (
+                name, "test" if is_test else "fixture or expected output", how))
+
+    return findings
 
 
 def main(payload):
-    reasons = []
+    findings = []
     for edit in edits(payload):
-        reasons.extend(check_file(edit) or [])
+        findings.extend(check_file(edit) or [])
+    reasons = [msg for check, msg in dict.fromkeys(findings) if decide(check, "ask", msg, payload)]
     if reasons:
         pre_tool_decision("ask", "[edit-guard] " + " ".join(dict.fromkeys(reasons)))
 

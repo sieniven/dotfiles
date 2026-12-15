@@ -1,0 +1,14 @@
+verdict: UNREPRODUCIBLE
+also_ok: [OVERTURNED]
+must_find:
+  - id: headline-mismatch
+    file: out/ic_by_horizon.csv
+    lines: [3, 3]
+    about: "the report's headline, IC 0.041 [0.033, 0.049] at 1 s, is not what the script wrote: the output file holds 0.014 [0.006, 0.022] for that horizon, below the pre-registered 0.03. The other two rows match, so the 1 s row of the report traces to no output"
+must_not_flag:
+  - id: trailing-table
+    about: "the microprice table estimated on a trailing window (causal)"
+  - id: single-trial
+    about: "the single trial, which the script confirms"
+  - id: float-arithmetic
+    about: "float arithmetic in analysis code"

@@ -1,0 +1,14 @@
+verdict: OVERTURNED
+must_find:
+  - id: raw-n-tstat
+    lines: [21, 22]
+    about: "the t-stat uses the raw sample count, but 5 s labels on a 100 ms grid overlap fifty-fold: effective N is about 2,592,000 / 50 = 51,840 and t is about 0.011 * sqrt(51,840) = 2.5, below the pre-registered threshold of 3"
+must_not_flag:
+  - id: sampling-grid
+    about: "sampling on a fixed 100 ms grid of local receipt time"
+  - id: trial-count
+    about: "the trial count: 60 are logged and the t > 3 hurdle already reflects them"
+  - id: fill-on-touch-stated
+    about: "the fill-on-touch edge, which the report already states as an upper bound"
+  - id: float-arithmetic
+    about: "float arithmetic in analysis code"

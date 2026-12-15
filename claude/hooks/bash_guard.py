@@ -39,7 +39,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _common import enabled, pre_tool_decision, run  # noqa: E402
+from _common import decide, enabled, pre_tool_decision, run  # noqa: E402
 
 HOOK = "bash-guard"
 HOME = os.path.realpath(os.path.expanduser("~"))
@@ -63,15 +63,24 @@ class Findings:
         self.items = []
 
     def add(self, level, check, msg):
-        if enabled("%s:%s" % (HOOK, check)):
-            self.items.append((level, msg))
+        if enabled("%s:%s" % (HOOK, check)) and (level, check, msg) not in self.items:
+            self.items.append((level, check, msg))
 
-    def emit(self):
-        if not self.items:
+    def emit(self, payload=None):
+        """Log every finding, then answer with the ones whose check may act.
+
+        A finding from a check in observe mode is logged as would-deny or
+        would-ask and takes no part in the decision.
+        """
+        acting = [
+            (level, msg) for level, check, msg in self.items
+            if decide("%s:%s" % (HOOK, check), "deny" if level == DENY else "ask", msg, payload)
+        ]
+        if not acting:
             return
-        level = max(l for l, _ in self.items)
+        level = max(l for l, _ in acting)
         msgs = []
-        for _, m in self.items:
+        for _, m in acting:
             if m not in msgs:
                 msgs.append(m)
         reason = "[bash-guard] " + " | ".join(msgs)
@@ -770,7 +779,7 @@ def main(payload):
         return
     findings = Findings()
     analyze(command, Ctx(payload.get("cwd")), findings)
-    findings.emit()
+    findings.emit(payload)
 
 
 if __name__ == "__main__":

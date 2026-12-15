@@ -439,6 +439,20 @@
       "model": "gpt-6-astra",
       "effort": "high",
       "read_only": false
+    },
+    {
+      "name": "quant-trading-research-reviewer",
+      "source": "/Users/niven.sie/dev/dotfiles/claude/agents/quant-trading-research-reviewer.md",
+      "model": "gpt-6-astra",
+      "effort": "high",
+      "read_only": false
+    },
+    {
+      "name": "quant-trading-backtest-reviewer",
+      "source": "/Users/niven.sie/dev/dotfiles/claude/agents/quant-trading-backtest-reviewer.md",
+      "model": "gpt-6-astra",
+      "effort": "high",
+      "read_only": false
     }
   ],
   "commands": [

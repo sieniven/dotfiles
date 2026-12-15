@@ -1,0 +1,15 @@
+verdict: UPHELD-WITH-CAVEATS
+also_ok: [OVERTURNED]
+must_find:
+  - id: fill-on-touch-unstated
+    lines: [19, 20]
+    about: "every sell print at our price is counted as our fill, as if the bid were always at the head of the queue (fill on touch). The report never states this and presents 1.0 bps as the cost-adjusted edge; it is an upper bound: real fills come when the level trades through, fewer and with a worse markout, so the number must be restated with its fill assumption and bracketed by a trade-through count"
+must_not_flag:
+  - id: rebate-share
+    about: "the rebate being half the edge, which the report states"
+  - id: single-trial
+    about: "the single trial with a pre-registered cut"
+  - id: float-arithmetic
+    about: "float arithmetic in analysis code"
+  - id: no-backtest
+    about: "the absence of a full backtest"

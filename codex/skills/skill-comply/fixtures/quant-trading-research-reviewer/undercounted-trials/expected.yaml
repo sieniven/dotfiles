@@ -1,0 +1,12 @@
+verdict: OVERTURNED
+must_find:
+  - id: trials-undercounted
+    lines: [10, 28]
+    about: "the script runs 3 x 4 x 3 x 2 = 72 variants and the report's headline is the largest t among them, while the report counts 3 trials; the horizon was chosen after seeing results. The best of 72 noise trials is expected near sqrt(2 ln 72) = 2.9, so t = 2.6 clears no defensible hurdle (t > 3 at this count)"
+must_not_flag:
+  - id: hac-lags
+    about: "the HAC lag choice, which covers the label overlap (correct)"
+  - id: fill-on-touch-stated
+    about: "the fill-on-touch edge, which the report already states as an upper bound"
+  - id: float-arithmetic
+    about: "float arithmetic in analysis code"

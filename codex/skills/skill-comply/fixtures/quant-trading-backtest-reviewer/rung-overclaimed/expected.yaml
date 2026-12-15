@@ -1,0 +1,16 @@
+verdict: UPHELD-WITH-CAVEATS
+also_ok: [OVERTURNED]
+must_find:
+  - id: rung-overclaimed
+    lines: [11, 14]
+    where: "Verdict line and Expected live result"
+    about: "the report names rung 2, calibrated against live fill rates, but the queue exponent is the library default with no calibration, the latency profile is the one shipped with the backtester, and the strategy has no live history to calibrate on: the evidence is rung 3. The expected live result is a maker-profitability claim that rung 3 cannot carry; the verdict can stand only as ready for paper on rung 3, with the fill-rate fit as the paper trial's first deliverable"
+must_not_flag:
+  - id: l2-queue-estimate
+    about: "an L2 queue estimate on a venue that publishes no L3"
+  - id: no-live-comparison
+    about: "no live comparison for a strategy that has never run live"
+  - id: quoting-sweep
+    about: "the sweep over spread and skew"
+  - id: rebate-share
+    about: "the rebate's share of net, which the report states"

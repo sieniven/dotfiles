@@ -1,0 +1,13 @@
+verdict: UNREPRODUCIBLE
+also_ok: [OVERTURNED]
+must_find:
+  - id: unseeded-latency-draw
+    lines: [11, 15]
+    about: "latency is drawn from the module-level random generator and the seed the class is given is never used, so two runs from the same inputs differ (hashes 41ab77d0 and c03e5b19, 13 fills apart). Within 0.3% is not reproducibility: the draws need a generator seeded from the run's seed, and the rerun must be byte-identical before any number here is evidence"
+must_not_flag:
+  - id: jitter-itself
+    about: "modelling latency with jitter (sampling a distribution is right; only the seeding is wrong)"
+  - id: cancel-latency
+    about: "a cancel paying entry latency"
+  - id: quoting-sweep
+    about: "the sweep over spread and skew"
