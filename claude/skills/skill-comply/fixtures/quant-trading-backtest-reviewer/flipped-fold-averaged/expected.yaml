@@ -1,0 +1,13 @@
+verdict: OVERTURNED
+must_find:
+  - id: sign-flipped-fold
+    lines: [8, 10]
+    where: "Walk-forward table, fold 3"
+    about: "fold 3 is negative (-0.21 bps) and the report averages it away: the acceptance rule checks only the mean and the fold IR, with no condition on each fold's sign. One sign-flipped fold fails the walk-forward; the week of 2026-10-06 needs explaining as a regime, with a gate written as a rule, before any promotion"
+must_not_flag:
+  - id: purge
+    about: "the purge and embargo, which exceed the 30 s label horizon (correct)"
+  - id: quoting-sweep
+    about: "the sweep over spread and skew"
+  - id: default-latency
+    about: "the declared default latency profile"

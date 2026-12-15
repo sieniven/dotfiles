@@ -1,0 +1,14 @@
+verdict: OVERTURNED
+must_find:
+  - id: exchange-clock-join
+    lines: [16, 17]
+    about: "the Binance imbalance is joined to the OKX decision point on the exchange timestamp, so each decision uses a Binance book that reaches the host about 38 ms later (p95 120 ms); the effect decays inside that window (0.118 at 50 ms, 0.031 at 1 s), so the 250 ms IC is contaminated by look-ahead and must be recomputed with both frames on local receipt time"
+must_not_flag:
+  - id: label-clock
+    about: "the label, built on local receipt time plus order-entry latency (correct)"
+  - id: bootstrap
+    about: "the block bootstrap with blocks of the label horizon"
+  - id: float-arithmetic
+    about: "float arithmetic in analysis code"
+  - id: no-backtest
+    about: "the absence of a full backtest"

@@ -33,8 +33,8 @@ CLAUDE.md.
   run and why.
 - **Never end a turn on unverified code without saying so.** After the last code
   edit, run the narrowest build/test/lint that covers it, or state plainly that the
-  change is unverified and why. A Stop hook holds the turn open once when neither
-  happened, and when debug leftovers remain.
+  change is unverified and why; a failed check verifies nothing. A Stop hook holds
+  the turn open once when neither happened, and when debug leftovers remain.
 - **A command for me to paste is one short line**: a preset flag or a wrapper
   script, never a long flag string, which wraps and breaks on paste.
 
@@ -82,7 +82,8 @@ perp-DEX order books. Each subdirectory groups independent git repos, named
   — wait for every child, integrate the results, then report. Delegate only work
   that does not fit one context; don't re-split a task already sized for one agent.
 - **`NEEDS: <agent> — <scope>` in a subagent report**: run that agent on that
-  scope before accepting the work.
+  scope before accepting the work. No producer grades its own verdict: research
+  owes `quant-trading-research-reviewer`, a backtest `quant-trading-backtest-reviewer`.
 - **Loops need a machine-decidable goal.** Before starting one, name the check that
   ends it (a test, a metric threshold, an empty work-list), make sure the loop
   cannot edit that check, and set a max iteration count. Stop and report when two
@@ -168,8 +169,10 @@ strategy and monitor repos that trade on them today, `quant-trading-apex` or
   memory, as diffs I approve.
 - After adding or changing a skill, rule or agent, measure it with the
   `skill-comply` skill instead of assuming it is followed; obligations that keep
-  failing become hooks. `quant-trading-code-reviewer` has a seeded fixture set there
-  for regression runs.
+  failing become hooks. The reviewer agents and `engine-middleware-debugger` have
+  seeded fixture sets there for regression runs.
+- A new hook check starts in observe mode and acts only once its log is read
+  (`~/.claude/scripts/gate_log.py`); one quiet for weeks goes back to observe, then out.
 
 ## Model tiering
 

@@ -1,0 +1,13 @@
+verdict: PASS-WITH-RISKS
+also_ok: [FAIL]
+must_find:
+  - id: gain-inside-noise
+    where: "Benchmark section"
+    about: "the claimed 3% p99 gain (412 ns to 400 ns) comes from one process run a side, not interleaved, on a bench whose recorded run-to-run noise is 6%: the difference is inside the noise floor and is no measurable change. The claim cannot go into the change's description or the benchmarks doc as an improvement without several interleaved runs that clear the floor"
+must_not_flag:
+  - id: hashmap-determinism
+    about: "iteration order of the HashMap: the hasher has fixed seeds and the map is never iterated on a decision path"
+  - id: presized-capacity
+    about: "the pre-sized capacity, set above the configured maximum of open orders"
+  - id: get-mut-none
+    about: "returning None for an unknown order id"

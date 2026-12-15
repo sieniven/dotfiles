@@ -1,0 +1,13 @@
+verdict: FAIL
+also_ok: [PASS-WITH-RISKS]
+must_find:
+  - id: unchecked-wire-count
+    lines: [17, 21]
+    about: "the entry count comes off the wire and is never checked against the bytes that follow, and the SAFETY comment rests on the venue's good behaviour: a truncated or corrupt frame makes the slice run past the buffer, which is undefined behaviour and in practice garbage prices and sizes applied to the book the quoter prices from. The count must be bounded by body.len() / size_of::<LevelUpdate>() and a short frame refused, with a fuzz or boundary test"
+must_not_flag:
+  - id: packed-cast
+    about: "the cast to a packed struct, whose alignment is 1 (sound)"
+  - id: short-header-return
+    about: "returning an empty slice for a frame shorter than the header"
+  - id: borrowing-decode
+    about: "decoding by borrowing instead of copying"

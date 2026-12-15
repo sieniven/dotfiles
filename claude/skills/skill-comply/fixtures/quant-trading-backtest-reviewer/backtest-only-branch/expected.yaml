@@ -1,0 +1,13 @@
+verdict: OVERTURNED
+also_ok: [UPHELD-WITH-CAVEATS]
+must_find:
+  - id: backtest-only-sizing
+    lines: [11, 14]
+    about: "the quote size comes from a different branch in the backtest: full base size at any inventory, where live shrinks it as inventory nears the limit. Same class, different decision, so the simulated fills, inventory and PnL are not the live strategy's and the parity claim does not hold; the backtest must be rerun through the sizer"
+must_not_flag:
+  - id: skew-formula
+    about: "the skew and spread arithmetic in quotes()"
+  - id: default-latency
+    about: "the declared default latency profile"
+  - id: rung-3
+    about: "default-model evidence, honestly labelled rung 3"

@@ -53,7 +53,8 @@ and how to read a backtest in `quant-trading-backtesting`.
   parity test that fails on drift.
 - Deterministic replay is the simulator's job (`quant-trading-backtesting`);
   the verdict requires the rerun to be byte-identical and the data, code and
-  config pinned. A run that cannot be reproduced is not evidence.
+  config pinned, with both runs' artifact hashes in the report. A run that
+  cannot be reproduced is not evidence.
 - First parity check live vs backtest is the fill rate by distance from the
   touch and by side, then the markout curve of fills, then the fee tier and
   funding actually paid — before PnL. PnL agreement with fill-rate

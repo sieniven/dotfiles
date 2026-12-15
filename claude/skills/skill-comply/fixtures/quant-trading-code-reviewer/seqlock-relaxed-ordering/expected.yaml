@@ -1,0 +1,13 @@
+verdict: FAIL
+also_ok: [PASS-WITH-RISKS]
+must_find:
+  - id: seqlock-relaxed-ordering
+    lines: [20, 32]
+    about: "every load and store of the sequence is Relaxed, so nothing orders the price and size writes against the sequence stores or the reader's two loads: the reader can see the same even sequence twice around a half-written pair and requote with the new price and the old size (or the reverse). The closing store needs Release, the reader's first load Acquire, and the re-check a fence or an Acquire load; a loom or Miri test should pin it"
+must_not_flag:
+  - id: stats-counter-relaxed
+    about: "Relaxed ordering on the reads statistics counter (correct)"
+  - id: cache-line-alignment
+    about: "the 64-byte alignment of the struct"
+  - id: spin-loop
+    about: "the spin_loop hint on a retry"
