@@ -184,7 +184,9 @@ newer than any the slot has carried; an unmoved republish stays dated so the
 engine skips it and keeps the anchor that covers a late fee row.
 
 **Egress.** Cancels on one instrument and account batch up to
-`cancel_batch_max` (10); a place or an amend is one entry per frame. `Gtc` → `GOOD_TILL_CANCEL`, `Ioc` → `IMMEDIATE_OR_CANCEL`,
+`cancel_batch_max` (10), places up to `place_batch_max` (1, so one per frame
+by default); an amend is always one entry per frame. Each entry spends its own
+send-window token, so batching cuts frames, not the `sends_per_second` budget. `Gtc` → `GOOD_TILL_CANCEL`, `Ioc` → `IMMEDIATE_OR_CANCEL`,
 `Fok` → `FILL_OR_KILL`, `PostOnly` → GTC with `postOnly: true`; `DAY` is never
 sent. `postOnly`, `reduceOnly`, `closeOnly` and `wallet_type` are written
 explicitly on every place; a place goes out only as a limit order with a
@@ -309,6 +311,7 @@ name (an entry nothing names, or a named variant with no entry, is refused).
 | `sources.<Cs*>.order_entry.login_timeout_secs` | 30 | above the adapter's 28 s; capped by the dwell check |
 | `sources.<Cs*>.order_entry.sends_per_second` | 100 | 0 unmetered |
 | `sources.<Cs*>.order_entry.cancel_batch_max` | 10 | 1 to 16 |
+| `sources.<Cs*>.order_entry.place_batch_max` | 1 | 1 to 20 |
 | `sources.<Cs*>.order_entry.recv_buffer_bytes` | 4 MiB | the largest answer an account can take |
 | `sources.<Cs*>.order_entry.pending_out_bytes` | 64 KiB | unsent bytes per account; undersized costs latency |
 | `sources.<Cs*>.order_entry.stall_ms` | 250 | unsent bytes older than this tear the connection down |
