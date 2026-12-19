@@ -27,10 +27,12 @@ CLAUDE.md.
   It is bound to one instance (`~/.claude/local/devbox.env`) and takes no ID. Never
   call the launcher API directly, and never start or stop any other instance.
 - **Guards are rules, not obstacles.** Hooks in `~/.claude/hooks/` enforce the rules
-  above (plus no `--no-verify`, no secrets in commits, and a prompt before loosening
-  lint config or touching risk/production config). When one denies a call, do not
-  route around it with `bash -c`, a script, or an alias — tell me what you wanted to
-  run and why.
+  above (plus no `--no-verify`, no secrets in commits, no reading a `.env` or key
+  file, and a prompt before loosening lint config, touching risk/production config,
+  amending a commit, pushing straight to `main`, or broadcasting a transaction to a
+  chain that is not local). A rule in one agent's file binds that agent only
+  (`hooks/agent_policy.py`). When a guard denies a call, do not route around it with
+  `bash -c`, a script, or an alias — tell me what you wanted to run and why.
 - **Never end a turn on unverified code without saying so.** After the last code
   edit, run the narrowest build/test/lint that covers it, or state plainly that the
   change is unverified and why; a failed check verifies nothing. A Stop hook holds
@@ -143,7 +145,8 @@ strategy and monitor repos that trade on them today, `quant-trading-apex` or
   is opened, `live-trading-debugging` on anything running, and
   `engine-middleware-debugging` for `pgd::` targets. Pull evidence to local
   copies first; `logs-reader`, `trading-system-debugger` and
-  `engine-middleware-debugger` read those and never reach a host.
+  `engine-middleware-debugger` read those, pull a missing one read-only, and
+  change nothing on a host.
 - `tigerstyle` only for direct code conversions and ports;
   `deterministic-simulation-testing` for simulators and fault testing.
 - For infrastructure code: `infrastructure-as-code` (paradigms, stack boundaries

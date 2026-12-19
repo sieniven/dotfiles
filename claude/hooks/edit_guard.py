@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PreToolUse(Edit|Write|MultiEdit) guard: config protection.
+"""PreToolUse(Edit|Write|MultiEdit, and Read for `secret-read`) guard: config protection.
 
 Agents often "fix" a failing check by weakening the check. This hook turns
 edits to lint/format configuration, crate-wide lint allows, credentials and
@@ -20,6 +20,11 @@ Checks (ids for CLAUDE_HOOKS_DISABLE, prefixed `edit-guard:`):
                a skip or ignore marker. Adding lines is never flagged. Starts in
                observe mode (logged, never asked) until CLAUDE_HOOKS_ENFORCE
                names it
+  secret-read  deny a Read of a `.env`, private key or keypair file: its contents
+               would land in the transcript
+  agent-policy per-agent rules from agent_policy.py: ask before an agent told to
+               keep scratch out of `/tmp` writes there; deny a `Write` over an
+               existing file by an agent that may only create files
 """
 
 import fnmatch
@@ -28,7 +33,8 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _common import decide, pre_tool_decision, run  # noqa: E402
+import agent_policy  # noqa: E402
+from _common import decide, is_secret_read, pre_tool_decision, run, subagent_ask_denied  # noqa: E402
 
 HOOK = "edit-guard"
 CLAUDE_DIR = os.path.realpath(os.path.expanduser("~/.claude"))
@@ -62,6 +68,10 @@ CHECK_DATA = re.compile(
 SKIP_MARK = re.compile(
     r"#\[ignore|@pytest\.mark\.(skip|xfail)|@unittest\.(skip|expectedFailure)|\b(it|test|describe)\.(skip|todo)\("
     r"|\bx(it|describe)\(|\bt\.Skip(f|Now)?\(|pytest\.skip\("
+)
+# Where scratch must not go for the agents in agent_policy.SCRATCH_ONLY.
+TMP_DIRS = tuple(
+    d.strip() for d in os.environ.get("CLAUDE_AGENT_TMP_DIRS", "/tmp/,/private/,/var/tmp/").split(",") if d.strip()
 )
 ASSERTION = re.compile(r"\bassert\w*!?\s*[\(\s]|\bself\.assert\w+\(|\bexpect\w*\(|\brequire\.\w+\(|\bt\.(Fatal|Error)f?\(|\bshould\b")
 
@@ -106,17 +116,37 @@ def main(payload):
     if not path:
         return
     cwd = payload.get("cwd") or os.getcwd()
-    full = os.path.realpath(os.path.join(cwd, os.path.expanduser(path)))
-    if not os.path.exists(full):
-        return  # first-time creation is fine
+    plain = os.path.abspath(os.path.join(cwd, os.path.expanduser(path)))
+    full = os.path.realpath(plain)
     name = os.path.basename(full)
+    agent = agent_policy.agent_of(payload)
+    findings = []
+
+    def flag(check, msg, level="ask"):
+        findings.append(("%s:%s" % (HOOK, check), msg, level))
+
+    def answer():
+        acting = [(msg, level) for check, msg, level in findings if decide(check, level, msg, payload)]
+        if not acting:
+            return
+        deny = any(level == "deny" for _, level in acting) or subagent_ask_denied(payload)
+        pre_tool_decision("deny" if deny else "ask", "[edit-guard] " + " ".join(msg for msg, _ in acting))
+
+    if payload.get("tool_name") == "Read":
+        if is_secret_read(full) and agent not in agent_policy.ENV_READ_OK:
+            flag("secret-read", "`%s` holds secrets and reading it puts them in the transcript. Read the variable names"
+                                " from `.env.example`, or ask the user for the value you need." % name, "deny")
+        return answer()
+
+    if agent in agent_policy.SCRATCH_ONLY and any(p.startswith(TMP_DIRS) for p in (plain, full)):
+        flag("agent-policy", "`%s` keeps scratch files under `~/.cache/claude-scratch/`, not `/tmp` or `/private/`." % agent)
+    if agent in agent_policy.WRITE_NEW_ONLY and payload.get("tool_name") == "Write" and os.path.exists(full):
+        flag("agent-policy", "`%s` only creates files: `%s` already exists and the source under review stays as found." % (agent, name), "deny")
+    if not os.path.exists(full):
+        return answer()  # first-time creation is otherwise fine
     old, new = changed_text(tool_input)
     if payload.get("tool_name") == "Write":
         old = file_text(full)
-    findings = []
-
-    def flag(check, msg):
-        findings.append(("%s:%s" % (HOOK, check), msg))
 
     if any(fnmatch.fnmatch(name, p) for p in LINT_CONFIGS):
         flag("lint-config", "`%s` is linter/formatter config. Fix the code rather than loosening the check, unless the user asked for a config change." % name)
@@ -148,9 +178,7 @@ def main(payload):
             flag("tests", "`%s` is an existing %s and this edit %s. Change the code under test, not the check; if the check itself is wrong, say so before editing it." % (
                 name, "test" if is_test else "fixture or expected output", how))
 
-    reasons = [msg for check, msg in findings if decide(check, "ask", msg, payload)]
-    if reasons:
-        pre_tool_decision("ask", "[edit-guard] " + " ".join(reasons))
+    answer()
 
 
 if __name__ == "__main__":

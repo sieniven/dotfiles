@@ -288,6 +288,20 @@ class StopGateTest(unittest.TestCase):
         review = [tool("Agent", {"subagent_type": "quant-trading-code-reviewer"}, "r1"), result("r1", "PASS")]
         self.assertNotIn("decision", self.needs(started + [note] + review))
 
+    def test_background_agents_are_collected(self):
+        started = [user("x"), tool("Agent", {"subagent_type": "explorer", "run_in_background": True}, "b1"),
+                   result("b1", "Async agent launched.\nagentId: a385e0d89979f62a6 (use SendMessage)")]
+        done = {"type": "user", "isMeta": True, "message": {"role": "user", "content": [
+            {"type": "text", "text": "<task-notification>\n<task-id>a385e0d89979f62a6</task-id>\n<result>found</result>\n</task-notification>"}]}}
+        self.env.pop("CLAUDE_HOOKS_ENFORCE", None)
+        self.assertNotIn("decision", self.stop(started + [say("Kicked it off, done.")]))
+        self.env["CLAUDE_HOOKS_ENFORCE"] = "stop-gate:background"
+        out = self.stop(started + [say("Kicked it off, done.")])
+        self.assertEqual(out.get("decision"), "block")
+        self.assertIn("explorer", out["reason"])
+        self.assertNotIn("decision", self.stop(started + [say("The explorer is still running; I will report when it is back.")]))
+        self.assertNotIn("decision", self.stop(started + [done, say("It found the file.")]))
+
     def test_an_owed_review_from_an_earlier_turn_is_out_of_scope(self):
         self.assertNotIn("decision", self.needs(self.developer() + [say("built"), user("thanks")]))
 

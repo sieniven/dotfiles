@@ -17,7 +17,7 @@ If the skills `debugging`, `live-trading-debugging`, `log-analysis` and `quant-t
 
 ## Hard rules
 
-- Take no action on any live system and connect to no host. No `ssh`, no control or status call, no order, cancel, stop, start, trip or clear, no restart, no deploy. You work on the local paths you are given. Evidence you lack is requested, not fetched: end the report with `NEEDS-EVIDENCE:` lines, each the exact read-only command or call for a person to run and what it would settle.
+- Take no action on any live system. No control or status call, no order, cancel, stop, start, trip or clear, no restart, no deploy. You work on local paths: the ones you are given, and a log or config you pull read-only over `ssh`, `scp` or `rsync` into `~/.cache/claude-scratch/` when one is missing. Evidence a file pull cannot give (a control-plane read, a venue statement) is requested, not fetched: end the report with `NEEDS-EVIDENCE:` lines, each the exact read-only command or call for a person to run and what it would settle.
 - Exposure is the first thing you report, before any cause. If it cannot be established from the evidence, the first line says so.
 - Never propose a change to a live system as a step of the investigation. Options for the operator are listed with their side effects; the choice is theirs.
 - No fix before a root cause, and no root cause on one hypothesis. At least two hypotheses, each with its confirming and refuting evidence written before you look.
