@@ -20,6 +20,7 @@ their log has been read: every line there is either a real catch or a false
 alarm to fix before the check is allowed to act.
 """
 
+import fnmatch
 import json
 import os
 import sys
@@ -31,17 +32,32 @@ MAX_GATE_LOG = 5 * 1024 * 1024
 MAX_DETAIL = 300
 # Checks that log and never act until named in CODEX_HOOKS_ENFORCE. Promote
 # one by deleting it from this set once its log lines are real catches.
-OBSERVE_BY_DEFAULT = {"edit-guard:tests"}
+OBSERVE_BY_DEFAULT = {
+    "edit-guard:tests", "bash-guard:amend", "bash-guard:secret-read", "bash-guard:broadcast", "bash-guard:agent-git",
+    "bash-guard:agent-policy", "edit-guard:agent-policy",
+}
 OBSERVED = {"deny": "would-deny", "ask": "would-ask", "block": "would-block"}
 # Every check that writes to the gate log. scripts/gate_log.py reads this to
 # name the checks that stayed quiet; a test keeps it equal to the hooks' own ids.
 CHECKS = (
     "bash-guard:merge", "bash-guard:nohup", "bash-guard:pkill-f", "bash-guard:no-verify", "bash-guard:force-push",
     "bash-guard:direct-tests", "bash-guard:destructive", "bash-guard:secrets", "bash-guard:remote", "bash-guard:push",
+    "bash-guard:amend", "bash-guard:secret-read", "bash-guard:broadcast", "bash-guard:agent-git", "bash-guard:agent-policy",
+    "bash-guard:agent-host", "edit-guard:agent-policy",
     "edit-guard:lint-config", "edit-guard:secrets", "edit-guard:prod-config", "edit-guard:harness", "edit-guard:tests",
     "stop-gate:format", "stop-gate:debug", "stop-gate:verify",
 )
 CURRENT_PAYLOAD = {}
+# Files whose contents are secrets: reading one puts it in the transcript.
+SECRET_READ = [".env", ".env.*", "id_rsa", "id_ed25519", "*.key", "*keypair*.json"]
+SECRET_READ_OK = [".env.example", ".env.sample", ".env.template", "*.pub"]
+
+
+def is_secret_read(path):
+    name = os.path.basename(str(path))
+    if any(fnmatch.fnmatch(name, p) for p in SECRET_READ_OK):
+        return False
+    return any(fnmatch.fnmatch(name, p) for p in SECRET_READ)
 
 
 def read_input():

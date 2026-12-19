@@ -29,6 +29,14 @@ Checks (ids for CODEX_HOOKS_DISABLE, prefixed `bash-guard:`):
                      ls, bounded journalctl, ... with no file redirect) or the copy
                      only pulls from the host; agent forwarding to them too. Commands
                      sent to a dev host are checked again for remote hops only
+  amend        ask   `git commit --amend`: a new commit is the default
+  secret-read  deny  `cat`/`grep`/... of a `.env`, private key or keypair file
+  broadcast    ask   `cast send`, `forge script|create --broadcast`, `solana program deploy`,
+                     `anchor deploy` unless the RPC is local; deny for roles that never broadcast
+  agent-git    deny  `git push` / `gh pr create` from a role told never to push or open a
+                     PR; `git commit` from one told never to commit (agent_policy.py)
+  agent-policy       the per-role command rules in agent_policy.py (ask or deny)
+  agent-host   ask   reboot, `sysctl` writes and `grubby` changes from the host role
 """
 
 import fnmatch
@@ -39,7 +47,8 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _common import decide, enabled, pre_tool_decision, run  # noqa: E402
+import agent_policy  # noqa: E402
+from _common import decide, enabled, is_secret_read, pre_tool_decision, run  # noqa: E402
 
 HOOK = "bash-guard"
 HOME = os.path.realpath(os.path.expanduser("~"))
@@ -198,8 +207,9 @@ def short_cluster(tok):
 
 
 class Ctx:
-    def __init__(self, cwd):
+    def __init__(self, cwd, agent=""):
         self.cwd = cwd or os.getcwd()
+        self.agent = agent
         self.added_paths = None  # None: no `git add` seen; [] : add-all
         self.add_all = False
         self.depth = 0
@@ -245,6 +255,12 @@ def check_git(argv, ctx, findings):
 
     if "--no-verify" in args:
         findings.add(DENY, "no-verify", "`--no-verify` bypasses git hooks; fix what the hook flags instead.")
+    if sub == "push" and ctx.agent in agent_policy.NO_PUSH:
+        findings.add(DENY, "agent-git", "`%s` never pushes: leave the branch for the main session and say what is ready." % ctx.agent)
+    if sub == "commit" and ctx.agent in agent_policy.NO_COMMIT:
+        findings.add(DENY, "agent-git", "`%s` never commits: report the change and leave git state as found." % ctx.agent)
+    if sub == "commit" and "--amend" in args:
+        findings.add(ASK, "amend", "`git commit --amend` rewrites the last commit; the default is a new commit.")
     if sub == "commit":
         for a in args:
             if short_cluster(a) and "n" in a:
@@ -332,10 +348,12 @@ def check_push(args, repo, findings):
             findings.add(ASK, "force-push", "Force-push to `%s` rewrites its history." % dst)
 
 
-def check_gh(argv, findings):
+def check_gh(argv, ctx, findings):
     args = argv[1:]
     words = [a for a in args if not a.startswith("-")]
     joined = " ".join(args)
+    if words[:2] == ["pr", "create"] and ctx.agent in agent_policy.NO_PUSH:
+        findings.add(DENY, "agent-git", "`%s` never opens a PR: report what is ready and let the main session open it." % ctx.agent)
     if len(words) >= 2 and words[0] == "pr" and words[1] == "merge":
         findings.add(DENY, "merge", "Never merge a PR: stop at creation and hand the user the link.")
     if words and words[0] == "api" and (
@@ -554,6 +572,8 @@ def check_ssh(argv, ctx, findings, dev):
         if remote:
             analyze(remote, ctx, findings, depth=ctx.depth + 1, remote_only=True)
         return
+    if remote and ctx.agent:
+        analyze(remote, ctx, findings, depth=ctx.depth + 1, remote_only=True)
     dev_list = ", ".join(sorted(dev)) or "none set"
     if "A" in flags or any(o.startswith("forwardagent") and not o.endswith("=no") for o in options):
         findings.add(ASK, "remote", "Forwarding an ssh agent to `%s` lends it every key the agent holds; forward only to"
@@ -720,6 +740,62 @@ def check_commit_secrets(args, repo, ctx, findings):
 
 
 # --------------------------------------------------------------------------
+# Secrets on screen, chain broadcasts, per-role rules
+
+READ_HEADS = {"cat", "head", "tail", "less", "more", "bat", "grep", "egrep", "fgrep", "rg", "sed", "awk", "strings",
+              "xxd", "od", "hexdump", "base64", "cut", "sort", "nl", "tac"}
+LOCAL_RPC = re.compile(r"(?i)^(https?://|wss?://)?(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|anvil|l|localnet)(:\d+)?(/.*)?$")
+RPC_OPTS = ("--rpc-url", "-r", "--fork-url", "--url", "-u", "--provider.cluster")
+
+
+def check_secret_read(head, argv, ctx, findings):
+    if head not in READ_HEADS or ctx.agent in agent_policy.ENV_READ_OK:
+        return
+    for a in argv[1:]:
+        if not a.startswith("-") and is_secret_read(a):
+            findings.add(DENY, "secret-read", "`%s %s` would print a secrets file into the transcript. Read the variable"
+                                              " names from `.env.example`, or ask the user for the value you need." % (head, os.path.basename(a)))
+            return
+
+
+def rpc_is_local(argv, assigns):
+    for i, a in enumerate(argv):
+        for opt in RPC_OPTS:
+            if a == opt and i + 1 < len(argv):
+                return bool(LOCAL_RPC.match(argv[i + 1]))
+            if a.startswith(opt + "="):
+                return bool(LOCAL_RPC.match(a.split("=", 1)[1]))
+    env = assigns.get("ETH_RPC_URL") or os.environ.get("ETH_RPC_URL") or ""
+    return bool(env and LOCAL_RPC.match(env))
+
+
+def check_broadcast(head, argv, assigns, ctx, findings):
+    words = [a for a in argv[1:] if not a.startswith("-")]
+    what = None
+    if head == "cast" and words[:1] in (["send"], ["publish"]):
+        what = "cast " + words[0]
+    elif head == "forge" and words[:1] in (["script"], ["create"]) and "--broadcast" in argv:
+        what = "forge %s --broadcast" % words[0]
+    elif head == "solana" and words[:2] in (["program", "deploy"], ["program", "upgrade"], ["program", "set-upgrade-authority"]):
+        what = "solana " + " ".join(words[:2])
+    elif head == "anchor" and words[:1] in (["deploy"], ["upgrade"]):
+        what = "anchor " + words[0]
+    if not what or rpc_is_local(argv, assigns):
+        return
+    if ctx.agent in agent_policy.NO_BROADCAST:
+        findings.add(DENY, "broadcast", "`%s` would sign and send to a network; `%s` runs proofs on a local fork or in-process VM only." % (what, ctx.agent))
+    else:
+        findings.add(ASK, "broadcast", "`%s` signs and sends a transaction to a network that is not a local node. Say which chain and why; the user decides." % what)
+
+
+def check_agent_commands(raw, argv, ctx, findings):
+    if not ctx.agent:
+        return
+    for level, check, msg in agent_policy.command_rules(ctx.agent, " ".join(raw), " ".join([os.path.basename(argv[0])] + argv[1:])):
+        findings.add(DENY if level == agent_policy.DENY else ASK, check, msg)
+
+
+# --------------------------------------------------------------------------
 
 
 def analyze(command, ctx, findings, depth=0, remote_only=False):
@@ -733,6 +809,10 @@ def analyze(command, ctx, findings, depth=0, remote_only=False):
         if not argv:
             continue
         head = os.path.basename(argv[0])
+        check_agent_commands(raw, argv, ctx, findings)
+        if not remote_only:
+            check_secret_read(head, argv, ctx, findings)
+            check_broadcast(head, argv, assigns, ctx, findings)
         if head in SHELLS:
             for j, a in enumerate(argv[1:-1], start=1):
                 if a == "-c" or (short_cluster(a) and "c" in a):
@@ -749,7 +829,7 @@ def analyze(command, ctx, findings, depth=0, remote_only=False):
         elif head == "git":
             check_git(argv, ctx, findings)
         elif head == "gh":
-            check_gh(argv, findings)
+            check_gh(argv, ctx, findings)
         elif head == "cargo":
             check_cargo(argv, assigns, ctx, findings)
         elif head == "just":
@@ -768,7 +848,7 @@ def main(payload):
         return
     findings = Findings()
     inp = payload.get("tool_input") or {}
-    analyze(command, Ctx(inp.get("workdir") or inp.get("cwd") or payload.get("cwd")), findings)
+    analyze(command, Ctx(inp.get("workdir") or inp.get("cwd") or payload.get("cwd"), agent_policy.agent_of(payload)), findings)
     findings.emit(payload)
 
 

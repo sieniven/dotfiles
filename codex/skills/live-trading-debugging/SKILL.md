@@ -61,9 +61,9 @@ would make it known. Then offer the operator the options. Then diagnose.
   line, plus the end of the previous run.
 - Record with every artefact: host, path, the time it was copied, and the
   clock it is stamped in.
-- Subagents receive local paths. They do not connect to hosts; when
-  evidence is missing they return the exact read-only command for a
-  person to run.
+- Subagents work on local paths. A log or config that is missing they may
+  pull read-only to scratch; anything else (a control-plane read, a venue
+  statement) they return as the exact read-only command for a person to run.
 - Credentials, tokens and keys in a config or log are never copied into a
   report. Order ids and account names are evidence and stay.
 

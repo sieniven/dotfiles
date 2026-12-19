@@ -22,10 +22,13 @@ that repo's own AGENTS.md.
   permission for that one action. The dev hosts (named machine-locally) take
   anything. The machine-local `ssh-hosts` skill, where present, maps the hosts.
 - **Guards are rules, not obstacles.** Hooks in `~/.codex/hooks/` enforce
-  the rules above (plus no `--no-verify`, no secrets in commits, and exact-operation approval
-  before loosening lint config or touching risk/production config). When one
-  denies a call, do not route around it with `bash -c`, a script, or an
-  alias — tell me what you wanted to run and why.
+  the rules above (plus no `--no-verify`, no secrets in commits, no reading a
+  `.env` or key file, and exact-operation approval before loosening lint config,
+  touching risk/production config, amending a commit, or broadcasting a
+  transaction to a chain that is not local). A rule in one role's file binds
+  that role only (`hooks/agent_policy.py`). When a guard denies a call, do not
+  route around it with `bash -c`, a script, or an alias — tell me what you
+  wanted to run and why.
 - **Never end a turn on unverified code without saying so.** After the last
   code edit, run the narrowest build/test/lint that covers it, or state
   plainly that the change is unverified and why; a failed check verifies
@@ -164,7 +167,8 @@ adapters and the engine, strategy and monitor repos that trade on them today,
   is opened, `live-trading-debugging` on anything running, and
   `engine-middleware-debugging` for `pgd::` targets. Pull evidence to local
   copies first; the `logs-reader`, `trading-system-debugger` and
-  `engine-middleware-debugger` roles read those and never reach a host.
+  `engine-middleware-debugger` roles read those, pull a missing one
+  read-only, and change nothing on a host.
 - `tigerstyle` only for direct code conversions and ports;
   `deterministic-simulation-testing` for simulators and fault testing.
 - For infrastructure code: `infrastructure-as-code` (paradigms, stack boundaries

@@ -28,6 +28,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import agent_policy  # noqa: E402
 from _common import decide, pre_tool_decision, run  # noqa: E402
 from patches import edits  # noqa: E402
 
@@ -63,6 +64,10 @@ CHECK_DATA = re.compile(
 SKIP_MARK = re.compile(
     r"#\[ignore|@pytest\.mark\.(skip|xfail)|@unittest\.(skip|expectedFailure)|\b(it|test|describe)\.(skip|todo)\("
     r"|\bx(it|describe)\(|\bt\.Skip(f|Now)?\(|pytest\.skip\("
+)
+# Where scratch must not go for the roles in agent_policy.SCRATCH_ONLY.
+TMP_DIRS = tuple(
+    d.strip() for d in os.environ.get("CODEX_AGENT_TMP_DIRS", "/tmp/,/private/,/var/tmp/").split(",") if d.strip()
 )
 ASSERTION = re.compile(r"\bassert\w*!?\s*[\(\s]|\bself\.assert\w+\(|\bexpect\w*\(|\brequire\.\w+\(|\bt\.(Fatal|Error)f?\(|\bshould\b")
 
@@ -107,17 +112,24 @@ def check_file(payload):
     if not path:
         return
     cwd = payload.get("cwd") or os.getcwd()
-    full = os.path.realpath(os.path.join(cwd, os.path.expanduser(path)))
-    if not os.path.exists(full):
-        return  # first-time creation is fine
+    plain = os.path.abspath(os.path.join(cwd, os.path.expanduser(path)))
+    full = os.path.realpath(plain)
     name = os.path.basename(full)
+    agent = agent_policy.agent_of(payload)
+    findings = []
+
+    def flag(check, msg, level="ask"):
+        findings.append(("%s:%s" % (HOOK, check), msg, level))
+
+    if agent in agent_policy.SCRATCH_ONLY and any(p.startswith(TMP_DIRS) for p in (plain, full)):
+        flag("agent-policy", "`%s` keeps scratch files under `~/.cache/claude-scratch/`, not `/tmp` or `/private/`." % agent)
+    if agent in agent_policy.WRITE_NEW_ONLY and payload.get("tool_name") == "Write" and os.path.exists(full):
+        flag("agent-policy", "`%s` only creates files: `%s` already exists and the source under review stays as found." % (agent, name), "deny")
+    if not os.path.exists(full):
+        return findings  # first-time creation is otherwise fine
     old, new = changed_text(tool_input)
     if payload.get("tool_name") == "Write":
         old = file_text(full)
-    findings = []
-
-    def flag(check, msg):
-        findings.append(("%s:%s" % (HOOK, check), msg))
 
     if any(fnmatch.fnmatch(name, p) for p in LINT_CONFIGS):
         flag("lint-config", "`%s` is linter/formatter config. Fix the code rather than loosening the check, unless the user asked for a config change." % name)
@@ -156,9 +168,10 @@ def main(payload):
     findings = []
     for edit in edits(payload):
         findings.extend(check_file(edit) or [])
-    reasons = [msg for check, msg in dict.fromkeys(findings) if decide(check, "ask", msg, payload)]
-    if reasons:
-        pre_tool_decision("ask", "[edit-guard] " + " ".join(dict.fromkeys(reasons)))
+    acting = [(msg, level) for check, msg, level in dict.fromkeys(findings) if decide(check, level, msg, payload)]
+    if acting:
+        deny = any(level == "deny" for _, level in acting)
+        pre_tool_decision("deny" if deny else "ask", "[edit-guard] " + " ".join(dict.fromkeys(msg for msg, _ in acting)))
 
 
 if __name__ == "__main__":
