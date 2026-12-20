@@ -115,6 +115,25 @@ an existing test, fixture or expected output, or adds a skip marker) starts in
 observe mode. The Claude harness's `stop-gate:needs` is not ported: the
 activity record holds no subagent reports to read a `NEEDS:` line from.
 
+**Hard-rule checks ported from the Claude harness**, in observe mode until
+their log is read: `bash-guard:amend` (approval before `git commit --amend`),
+`bash-guard:secret-read` (denies `cat`/`grep`/... of a `.env`, private key or
+keypair file) and `bash-guard:broadcast` (approval before `cast send`,
+`forge script|create --broadcast`, `solana program deploy` or `anchor deploy`
+to an RPC that is not local). Per-role rules live in `hooks/agent_policy.py`,
+so a rule written in one role's file never binds the root session:
+`bash-guard:agent-git` denies `git push` and `gh pr create` from roles told
+never to push and `git commit` from those told never to commit;
+`bash-guard:agent-policy` and `edit-guard:agent-policy` hold the commands and
+paths one role's file rules out; `bash-guard:agent-host` asks for approval
+before a reboot, a `sysctl` write or a `grubby` change from
+`host-isolation-implementer`, and acts from day one. The role is read from
+the hook payload (`agent_type`, `agent_role`, `agent_name` or `subagent_type`);
+where a Codex build sends none of these, the per-role rules do not fire.
+Not ported: `push-protected` (every push already needs approval here),
+`devbox` (no dev-box script in this tree), the `Read` secret check,
+`stop-gate:background` and `workflow-guard` (no matching tool or record).
+
 The two reviewer roles, `quant-trading-research-reviewer` and
 `quant-trading-backtest-reviewer`, run without the read-only sandbox because
 they write their rerun's output to scratch; not editing the work under review

@@ -17,6 +17,9 @@ Runs when Claude is about to end its turn:
            <scope>` line and that agent did not run afterwards, unless the
            final reply names the agent as still owed. Starts in observe mode
            (logged, never blocking) until CLAUDE_HOOKS_ENFORCE names it.
+  background  a subagent started in the background this turn has not reported
+           back, and the final reply does not say it is still running: if you
+           delegate, you collect. Starts in observe mode.
 
 Blocking returns {"decision": "block"} so Claude continues and either runs
 the check or states plainly that it did not. With `stop_hook_active` set
@@ -70,6 +73,8 @@ DEBUG = [
     (".py", re.compile(r"^\s*(breakpoint\(\)|import\s+i?pdb\b|(i?pdb\.)?set_trace\()")),
     ((".ts", ".tsx", ".js", ".jsx", ".mjs"), re.compile(r"(^\s*console\.log\(|^\s*debugger;)")),
 ]
+AGENT_ID = re.compile(r"agentId:\s*([A-Za-z0-9_-]{6,})")
+STILL_RUNNING = re.compile(r"(?i)\b(still\s+running|in\s+the\s+background|background\s+agents?|not\s+(yet\s+)?(back|finished|returned|reported))\b")
 TEST_PATH = re.compile(r"(^|/)(tests?|benches|examples)/|(_test|_tests|\.test|\.spec)\.\w+$|(^|/)test_[^/]*$")
 
 
@@ -252,6 +257,23 @@ def owed_reviews(events, notices, cwd):
     return owed
 
 
+def uncollected_agents(events, notices):
+    """Subagent types started in the background this turn whose report has not arrived.
+
+    A start is matched to its task notification by the agent id the start
+    returned; a start that printed no id is not counted.
+    """
+    seen = "\n".join(text for _, text in notices)
+    waiting = []
+    for name, inp, res in events:
+        if name not in ("Agent", "Task") or not inp.get("run_in_background"):
+            continue
+        m = AGENT_ID.search(res["text"])
+        if m and m.group(1) not in seen:
+            waiting.append(str(inp.get("subagent_type") or "agent"))
+    return waiting
+
+
 def main(payload):
     cwd = payload.get("cwd") or os.getcwd()
     sid = payload.get("session_id")
@@ -289,6 +311,13 @@ def main(payload):
                 "A subagent report asked for `NEEDS: %s%s` and `%s` did not run afterwards. Run it on that scope "
                 "before accepting the work, or say in your reply that the %s review is still owed."
                 % (agent, " \u2014 " + scope[:120] if scope else "", agent, agent))))
+
+    if mode(HOOK + ":background") != "off" and not STILL_RUNNING.search(last_text):
+        waiting = uncollected_agents(events, notices)
+        if waiting:
+            problems.append((HOOK + ":background", (
+                "Background agents have not reported back (%s). If you delegate, you collect: wait for them and"
+                " integrate the results, or say in your reply that they are still running." % ", ".join(waiting[:6]))))
 
     reasons = []
     if payload.get("stop_hook_active"):

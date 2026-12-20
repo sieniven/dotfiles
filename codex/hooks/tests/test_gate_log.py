@@ -218,6 +218,8 @@ class RegistryTest(unittest.TestCase):
             ids |= {"%s:%s" % (hook, m) for m in re.findall(pattern, text)}
         with open(os.path.join(HOOKS, "stop_gate.py")) as fh:
             ids |= {"stop-gate:%s" % m for m in re.findall(r'problems\.append\(\(HOOK \+ ":([a-z-]+)"', fh.read())}
+        with open(os.path.join(HOOKS, "agent_policy.py")) as fh:
+            ids |= {"bash-guard:%s" % m for m in re.findall(r'"(agent-[a-z]+)"', fh.read())}
         self.assertEqual(set(CHECKS), ids)
         self.assertEqual(len(CHECKS), len(set(CHECKS)))
         self.assertTrue(OBSERVE_BY_DEFAULT <= set(CHECKS))

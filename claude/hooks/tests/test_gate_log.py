@@ -97,6 +97,10 @@ class RegistryTest(unittest.TestCase):
             ids |= {"%s:%s" % (hook, m) for m in re.findall(pattern, text)}
         with open(os.path.join(HOOKS, "stop_gate.py")) as fh:
             ids |= {"stop-gate:%s" % m for m in re.findall(r'problems\.append\(\(HOOK \+ ":([a-z-]+)"', fh.read())}
+        with open(os.path.join(HOOKS, "agent_policy.py")) as fh:
+            ids |= {"bash-guard:%s" % m for m in re.findall(r'"(agent-[a-z]+)"', fh.read())}
+        with open(os.path.join(HOOKS, "workflow_guard.py")) as fh:
+            ids |= {"workflow-guard:%s" % m for m in re.findall(r'HOOK \+ ":([a-z-]+)"', fh.read())}
         return ids
 
     def test_registry_matches_the_hooks(self):

@@ -31,12 +31,13 @@ fails open: an internal error prints to stderr and the tool call proceeds.
 
 | Hook | Event | What it does |
 |------|-------|--------------|
-| `bash_guard.py` | PreToolUse `Bash` | Denies `gh pr merge`, `nohup`, `pkill -f`, `--no-verify`, force-push/delete of `main`/`master`, direct `cargo test`/`just test` where `CLAUDE.local.md` routes tests elsewhere (not inside a linked git worktree, and not when `CARGO_TARGET_DIR`/`--target-dir` sends output under `$HOME` outside the checkout), `rm -r` of `/`/`~`, commits that add private keys, known token formats or `.env`/key files, and a commit or `merge --continue` whose index holds conflict markers. Asks before `ssh`/`scp`/`rsync`/`sftp`/`aws ssm` to any host but the machine's dev hosts unless the remote command only reads configs and logs or the copy only pulls (and before forwarding an agent to such a host), other force-pushes, `git reset --hard`, `git clean -f`, `rm -r .`/`..`, docker volume prunes, and generic `password = "..."` assignments in a commit |
+| `bash_guard.py` | PreToolUse `Bash` | Denies `gh pr merge`, `nohup`, `pkill -f`, `--no-verify`, force-push/delete of `main`/`master`, direct `cargo test`/`just test` where `CLAUDE.local.md` routes tests elsewhere (not inside a linked git worktree, and not when `CARGO_TARGET_DIR`/`--target-dir` sends output under `$HOME` outside the checkout), `rm -r` of `/`/`~`, commits that add private keys, known token formats or `.env`/key files, and a commit or `merge --continue` whose index holds conflict markers. Asks before `ssh`/`scp`/`rsync`/`sftp`/`aws ssm` to any host but the machine's dev hosts unless the remote command only reads configs and logs or the copy only pulls (and before forwarding an agent to such a host), other force-pushes, `git reset --hard`, `git clean -f`, `rm -r .`/`..`, docker volume prunes, and generic `password = "..."` assignments in a commit. New, in observe mode until promoted: asks before a plain `git push` to `main`/`master` (`push-protected`), `git commit --amend` (`amend`), and `cast send`, `forge script|create --broadcast`, `solana program deploy` or `anchor deploy` to an RPC that is not local (`broadcast`); denies `cat`/`grep`/... of a `.env`, private key or keypair file (`secret-read`) and the dev-box launcher API from anything but `devbox.py` (`devbox`). Per-agent rules from `agent_policy.py`, keyed on the `agent_type` a hook receives inside a subagent: `agent-git` denies `git push` and `gh pr create` from agents told never to push, and `git commit` from those told never to commit; `agent-policy` asks or denies the commands one agent's file rules out (infrastructure applies, node start/stop recipes, devnet resources by hand); `agent-host` asks before a reboot, a `sysctl` write or a `grubby` change from the two host agents, and acts from day one |
 | `session_handoff.py` | SessionStart (`startup\|resume\|compact`, never `clear`), PreCompact, SessionEnd | Keeps one handoff file per session under `~/.local/state/claude-hooks/handoffs/<project>/`: a snapshot digested from the transcript (requests, files changed, commands with ✓/✗, open todos, last reply) plus the narrative `/handoff` writes. Saves it before compaction and restores it right after. A new session gets a one-line pointer to the previous goal; a cleared session gets nothing. `/handoff` and `/pickup` find the session's own file via `$CLAUDE_CODE_SESSION_ID` (`narrate`, `previous`) |
 | `suggest_compact.py` | PostToolUse `*`, SessionStart `compact` | Counts tool calls per session; at 60 and every 40 after, tells Claude to suggest `/handoff` + `/compact` at the next phase boundary. Resets on compaction |
 | `format_tracker.py` | PreToolUse `Edit\|Write\|MultiEdit` | On the first touch of a `.rs`/`.py`/`.go` file per session, records whether it was already `rustfmt`/`ruff format`/`gofmt` clean (ruff only where the project configures it). `rustfmt` gets the edition `cargo fmt` would pass: the crate's own, or under `edition.workspace = true` the workspace root's |
-| `stop_gate.py` | Stop | Formats edited files that were clean or new, once, instead of after every edit. Then blocks once (never when `stop_hook_active`) if code edited this turn still has debug leftovers (`dbg!`, `todo!`, `breakpoint()`, `pdb`, `console.log`, `debugger`) outside tests, or if no build/test/lint command or verifying subagent succeeded after the last code edit — unless the reply already says the change is unverified, or, where a check ran and failed, that it is failing. `needs` (observe mode): a subagent report carried `NEEDS: <agent> — <scope>` and that agent did not run afterwards, unless the reply names it as still owed. What is still open on the second try is logged as a let-through |
-| `edit_guard.py` | PreToolUse `Edit\|Write\|MultiEdit` | Asks before changing lint/format config (incl. lint tables in `pyproject.toml`/`Cargo.toml` and new crate-level `#![allow]`), `.env`/key files, production/live/risk-limit config, and the harness itself (`settings.json`, `hooks/`; symlinks resolved, so a linked dotfiles checkout counts). `tests` (observe mode): an edit that removes or rewrites existing lines of a test, fixture, golden or expected-output file, or adds a skip or ignore marker; adding lines is never flagged. New files are always allowed |
+| `stop_gate.py` | Stop | Formats edited files that were clean or new, once, instead of after every edit. Then blocks once (never when `stop_hook_active`) if code edited this turn still has debug leftovers (`dbg!`, `todo!`, `breakpoint()`, `pdb`, `console.log`, `debugger`) outside tests, or if no build/test/lint command or verifying subagent succeeded after the last code edit — unless the reply already says the change is unverified, or, where a check ran and failed, that it is failing. `needs` (observe mode): a subagent report carried `NEEDS: <agent> — <scope>` and that agent did not run afterwards, unless the reply names it as still owed. `background` (observe mode): a subagent started in the background has not reported back and the reply does not say it is still running. What is still open on the second try is logged as a let-through |
+| `workflow_guard.py` | PreToolUse `Workflow` | `model` (observe mode): denies a workflow script with an `agent()` call that sets no `model` |
+| `edit_guard.py` | PreToolUse `Edit\|Write\|MultiEdit`, `Read` | Asks before changing lint/format config (incl. lint tables in `pyproject.toml`/`Cargo.toml` and new crate-level `#![allow]`), `.env`/key files, production/live/risk-limit config, and the harness itself (`settings.json`, `hooks/`; symlinks resolved, so a linked dotfiles checkout counts). `tests` (observe mode): an edit that removes or rewrites existing lines of a test, fixture, golden or expected-output file, or adds a skip or ignore marker; adding lines is never flagged. New files are always allowed. On `Read`, `secret-read` (observe mode) denies opening a `.env`, private key or keypair file. `agent-policy` (observe mode): asks before an agent told to keep scratch under `~/.cache/claude-scratch/` writes under `/tmp` or `/private/`, and denies a `Write` over an existing file by an agent that only creates files |
 
 `bash_guard.py` parses the command, so `cd x && gh pr merge`, `bash -c '...'`,
 `timeout 60 cargo test` and `$(...)` are all seen, while text inside quoted
@@ -52,7 +53,9 @@ follows `cd` to decide whether the command runs in a linked worktree, and reads
 | `CLAUDE_HOOKS=off` | Disable every hook here |
 | `CLAUDE_HOOKS_DISABLE=a,b` | Disable hook ids (`bash-guard`) or single checks (`bash-guard:secrets`) |
 | `CLAUDE_HOOKS_OBSERVE=a,b` | Put hook ids or single checks in observe mode: logged, never acting |
-| `CLAUDE_HOOKS_ENFORCE=a,b` | Let a check that starts in observe mode act (`edit-guard:tests`, `stop-gate:needs`) |
+| `CLAUDE_HOOKS_ENFORCE=a,b` | Let a check that starts in observe mode act (`edit-guard:tests`, `stop-gate:needs`, `bash-guard:broadcast`, ...; the full list is `OBSERVE_BY_DEFAULT` in `_common.py`) |
+| `CLAUDE_SUBAGENT_ASK=deny` | Turn a guard's ask inside a subagent into a deny. Set it if a subagent's permission prompt does not reach you, so an asked command never runs unseen |
+| `CLAUDE_AGENT_TMP_DIRS=a,b` | Directories the scratch rule keeps agents out of (default `/tmp/,/private/,/var/tmp/`) |
 | `CLAUDE_GATE_LOG=off` | Stop writing the decision log |
 | `CLAUDE_GUARD_DIRECT_TESTS=1\|0` | Force the direct-test check on/off (default: on iff `~/.claude/CLAUDE.local.md` mentions `cargo test`). Even when on, it skips linked git worktrees and a target dir redirected under `$HOME` outside the checkout |
 | `CLAUDE_PROTECTED_BRANCHES=a,b` | Extra protected branches besides `main`, `master` |
@@ -65,9 +68,23 @@ follows `cd` to decide whether the command runs in a linked worktree, and reads
 | `CLAUDE_HOOK_STATE_DIR` | Where stateful hooks keep per-session state (default `~/.local/state/claude-hooks`) |
 
 Check ids: `bash-guard:{merge,nohup,pkill-f,no-verify,force-push,direct-tests,destructive,secrets,conflict-markers,remote}`,
-`edit-guard:{lint-config,secrets,prod-config,harness,tests}`,
-`stop-gate:{format,debug,verify,needs}`. Hook ids: `bash-guard`, `edit-guard`,
-`session-handoff`, `suggest-compact`, `stop-gate`.
+`bash-guard:{push-protected,amend,secret-read,devbox,broadcast,agent-git,agent-policy,agent-host}`,
+`edit-guard:{lint-config,secrets,prod-config,harness,tests,secret-read,agent-policy}`,
+`stop-gate:{format,debug,verify,needs,background}`, `workflow-guard:{model}`. Hook ids: `bash-guard`,
+`edit-guard`, `session-handoff`, `suggest-compact`, `stop-gate`, `workflow-guard`.
+
+## Per-agent rules
+
+A `permissions.deny` pattern binds every session and every subagent, so a rule
+written in one agent's file cannot live there. `agent_policy.py` holds those
+rules in one table, keyed on the agent's name: who never pushes or opens a PR,
+who never commits, who keeps scratch out of `/tmp`, and the commands one agent
+asks or is denied. Adding an agent to a rule is one entry. Each entry mirrors
+a sentence in that agent's file; the sentence stays, because auto mode and
+anything that reads the agent without the hooks still goes by it.
+`lint_harness.py` fails when the table names an agent that does not exist,
+when an agent's file says "Never `git push`" and the table does not list it,
+and when the sentence behind an enforced check is gone from `CLAUDE.md`.
 
 Limits: the stop gate sees edits made with Edit/Write/MultiEdit, not files
 rewritten by shell commands. It counts a check as failed only where the tool
