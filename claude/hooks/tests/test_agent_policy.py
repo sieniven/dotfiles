@@ -36,8 +36,9 @@ class Base(unittest.TestCase):
         return run_hook("bash_guard.py", payload, e)[0]
 
     def file(self, tool, path, agent=None, env=None, enforce=True, **tool_input):
-        # The test's own directories sit under the system temp dir, so the scratch rule gets a stand-in.
-        e = {"HOME": self.home, "CLAUDE_AGENT_TMP_DIRS": "/tmp/banned/,/private/"}
+        # The test's own directories sit under the system temp dir, so the scratch rule gets a stand-in
+        # that cannot hold them: on macOS that dir resolves under /private/var/folders/.
+        e = {"HOME": self.home, "CLAUDE_AGENT_TMP_DIRS": "/tmp/banned/,/private/tmp/banned/"}
         e.update(ENFORCE if enforce else {})
         e.update(env or {})
         tool_input["file_path"] = path
@@ -173,7 +174,7 @@ class AgentRulesTest(Base):
         self.assertIsNone(self.bash("docker stop op-node"))
 
     def test_scratch_stays_out_of_tmp(self):
-        for path in ("/tmp/banned/probe.rs", "/private/tmp/x.py"):
+        for path in ("/tmp/banned/probe.rs", "/private/tmp/banned/x.py"):
             self.assertEqual(self.file("Write", path, agent="implementer", content="x"), "ask", path)
             self.assertIsNone(self.file("Write", path, content="x"), path)
             self.assertIsNone(self.file("Write", path, agent="logs-reader", content="x"), path)
