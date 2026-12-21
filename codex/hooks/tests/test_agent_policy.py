@@ -40,8 +40,9 @@ class Base(unittest.TestCase):
         return self.outcome(*run_hook("bash_guard.py", payload, e))
 
     def file(self, tool, tool_input, agent=None, enforce=True):
-        # The test's own directories sit under the system temp dir, so the scratch rule gets a stand-in.
-        e = {"HOME": self.home, "CODEX_AGENT_TMP_DIRS": "/tmp/banned/,/private/"}
+        # The test's own directories sit under the system temp dir, so the scratch rule gets a stand-in
+        # that cannot hold them: on macOS that dir resolves under /private/var/folders/.
+        e = {"HOME": self.home, "CODEX_AGENT_TMP_DIRS": "/tmp/banned/,/private/tmp/banned/"}
         e.update(ENFORCE if enforce else {})
         payload = {"tool_name": tool, "tool_input": tool_input, "cwd": self.dir, "session_id": "s", "turn_id": "t"}
         if agent:
