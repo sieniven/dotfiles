@@ -64,7 +64,9 @@ main checkout; the bash guard denies it. Use the named-bench runner instead:
   own `target/`; a refused binary there is unverified, not failing, and reruns
   through the worktree runner.
 - Escape hatch for a repo with no runner wiring:
-  `CARGO_TARGET_DIR=~/.cache/claude-scratch/target-<checkout> cargo bench --bench <name> -- <filter>`.
+  `CARGO_TARGET_DIR=~/.cache/claude-scratch/target-<checkout> cargo bench -p <crate> --all-features --bench <name> -- <filter>`;
+  in engine-middleware `--all-features` is load-bearing, since without it the
+  percentile bench compiles to a stub that measures nothing.
 - One gate at a time: no other cargo build while a bench runs, and no profiler
   attached to a run whose numbers you report.
 

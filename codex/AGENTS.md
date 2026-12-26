@@ -136,7 +136,7 @@ trading work, plus `quant-trading-research` for alpha or signal research,
 implementing, backtesting or promoting a strategy. Add the venue skill when
 the work names that venue: `quant-trading-crypto-struct` for the CryptoStruct
 adapters and the engine, strategy and monitor repos that trade on them today,
-`quant-trading-apex` or `quant-trading-tt` for those venues:
+`quant-trading-apex` for APEX:
 
 - `quant-trading` — quant trading domain expertise: market making, engine
   design, execution, market data, risk.
@@ -150,15 +150,12 @@ adapters and the engine, strategy and monitor repos that trade on them today,
 - `quant-trading-validation` — QD practice: fidelity ladder and optimism
   audit, parity against live, walk-forward and parameter robustness, TCA
   and markouts, promotion gates and kill criteria.
-- `quant-trading-crypto-struct` — the CryptoStruct adapters and
-  engine-middleware's venue module for them, and the legacy Python stack
-  and Rust bot that trade on them today.
+- `quant-trading-crypto-struct` — the CryptoStruct adapters, the vendor's
+  side, and the legacy Python stack and Rust bot that trade on them today;
+  engine-middleware's module is its `docs/venues/CRYPTOSTRUCT.md`.
 - `quant-trading-apex` — the APEX venue: the vendor SDK and documents, the
-  engine-middleware `apex` module, UAT tiers and live-safety rules, open
-  questions.
-- `quant-trading-tt` — the TradingTechnologies venue: TT FIX and REST facts,
-  the engine-middleware `tt` module, proven offline only, and what its live
-  path still needs.
+  venue's own answers and UAT behaviour; engine-middleware's module is its
+  `docs/venues/APEX.md`.
 - Outside trading, the skill that names the work, each read explicitly by a role
   of the same domain: `embedded-storage`, `sql-databases`, `evm-contracts`,
   `solana-programs`, `onchain-execution`, `venue-protocols`, `market-data-pipelines`,

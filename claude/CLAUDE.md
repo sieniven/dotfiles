@@ -129,39 +129,30 @@ read the matching rule explicitly.
 
 ## Skills
 
-When working under `~/dev`, load `quant-trading` (domain practice) for trading work,
-plus `quant-trading-research` for alpha or signal research,
-`quant-trading-backtesting` and `quant-trading-validation` when implementing,
-backtesting or promoting a strategy. Add the venue skill when the work names that
-venue: `quant-trading-crypto-struct` for the CryptoStruct adapters and the engine,
-strategy and monitor repos that trade on them today, `quant-trading-apex` or
-`quant-trading-tt` for those venues.
+When working under `~/dev`, load `quant-trading` for trading work, plus
+`quant-trading-research` for alpha or signal research, `quant-trading-backtesting`
+and `quant-trading-validation` when implementing, backtesting or promoting a
+strategy. Add the venue skill when the work names that venue:
+`quant-trading-crypto-struct` for CryptoStruct, `quant-trading-apex` for APEX.
 
 - Outside trading, the skill that names the work, each preloaded by an agent of the
   same domain: `embedded-storage`, `sql-databases`, `evm-contracts`,
   `solana-programs`, `onchain-execution`, `venue-protocols`,
   `market-data-pipelines`, `prometheus-observability`, `systems-benchmarking`.
-- For a bug or an incident: `debugging` (method), `log-analysis` before a log
-  is opened, `live-trading-debugging` on anything running, and
-  `engine-middleware-debugging` for `pgd::` targets. Pull evidence to local
-  copies first; `logs-reader`, `trading-system-debugger` and
-  `engine-middleware-debugger` read those, pull a missing one read-only, and
-  change nothing on a host.
+- For a bug or an incident: `debugging`, `log-analysis` before a log is opened,
+  `live-trading-debugging` on anything running, and `engine-middleware-debugging`
+  for `pgd::` targets. Pull evidence to local copies first; `logs-reader`,
+  `trading-system-debugger` and `engine-middleware-debugger` read those, pull a
+  missing one read-only, and change nothing on a host.
 - `tigerstyle` only for direct code conversions and ports;
   `deterministic-simulation-testing` for simulators and fault testing.
-- For infrastructure code: `infrastructure-as-code` (paradigms, stack boundaries
-  and contracts, the change pipeline, adoption and drift, whatever the tool) and,
-  where the repo holds CloudFormation templates, `cloudformation` (update
-  behaviour and change sets, import and refactoring, validation, failure
-  triage). `infrastructure-implementer` preloads both and never applies a change.
+- For infrastructure code: `infrastructure-as-code`, and `cloudformation` where the
+  repo holds CloudFormation templates. `infrastructure-implementer` preloads both
+  and never applies a change.
 - For a pinned, latency-critical runtime and the host under it:
-  `low-latency-threading` (duty cycles, idle ladders, placement and pinning),
-  `cpu-cache-and-memory-layout` (false sharing, padding, layout, TLB and NUMA),
-  `low-latency-network-io` (the socket read path, busy polling, the NIC),
-  `linux-cpu-isolation` (boot parameters, interrupts, bootloaders, host scripts)
-  and `os-jitter-diagnosis` (proving a core quiet, attributing a stall).
-  `low-latency-runtime-developer` preloads the first two and
-  `host-isolation-implementer` the last two.
+  `low-latency-threading`, `cpu-cache-and-memory-layout`, `low-latency-network-io`,
+  `linux-cpu-isolation` and `os-jitter-diagnosis`. `low-latency-runtime-developer`
+  preloads the first two and `host-isolation-implementer` the last two.
 - To deploy or operate an `engine-middleware` node: `strategy-deployment`. Its agent,
   `strategy-deployment-implementer`, prepares and never starts or stops a node.
 

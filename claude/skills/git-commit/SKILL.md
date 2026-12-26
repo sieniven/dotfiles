@@ -72,4 +72,4 @@ git commit -m "feat(auth): add 2FA support"
 
 # Commit rules
 - Never do a git amend. Always create a new commit.
-- Always append inside the commit - 🤖 Generated with [Claude Code](https://claude.com/claude-code)
+- Where the repo's CLAUDE.md or CONTRIBUTING states how a commit is authored or what trailer it carries, that rule wins and no "Generated with" line is added. Otherwise append inside the commit - 🤖 Generated with [Claude Code](https://claude.com/claude-code)

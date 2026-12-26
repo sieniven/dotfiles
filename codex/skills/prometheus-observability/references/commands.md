@@ -17,9 +17,9 @@ amtool silence add alertname=Foo --duration=2h --comment="..."
 curl -X POST http://localhost:9090/-/reload   # needs --web.enable-lifecycle; or kill -HUP
 ```
 
-On this machine promtool is `~/.cache/claude-scratch/bin/promtool`;
-engine-middleware installs its own through `scripts/checks/install-promtool.sh`
-and regenerates rules, scenarios and dashboards with `just metrics-codegen`.
+On this machine promtool is `~/.cache/claude-scratch/bin/promtool`. An
+engine-middleware checkout whose justfile has `metrics-codegen` regenerates
+rules, scenarios and dashboards with `just metrics-codegen`.
 
 ## Rule unit test file
 
@@ -98,7 +98,7 @@ groups:
 `updateIntervalSeconds`, `allowUiUpdates: false`, `options.path`,
 `options.foldersFromFilesStructure: true`. `provisioning/datasources/*.yaml`
 with an explicit `uid`. Generators: grafanalib (Python), Grafonnet (Jsonnet),
-Grizzly, the Terraform Grafana provider, or the middleware's own codegen.
+Grizzly, the Terraform Grafana provider, or a middleware release's codegen.
 
 ## Dashboard review checklist
 

@@ -429,5 +429,5 @@ return codes are not ErrorIDs.
 | Absent values | DBL_MAX (DG p.9) | `f64::MAX`, NaN for unset limits |
 | Price errors | 49/50 limits, 125/126 bands (TA p.146, p.149) | both `InvalidPrice` |
 | Login refusals | 3, 45, 60, 62, 64, 65, 100, 106, plus 59 and 107 (TA p.35, p.147-148) | 60 named; any refusal is `Fatal` on order entry |
-| Second login | 106 "duplicated session" (TA p.35) vs force-disconnect of the first (DG p.4) | not described |
-| Positions | two queries, member and client level (TA p.129-130); no sign convention | one member-level ask; `NET` sign unverified |
+| Second login | 106 "duplicated session" (TA p.35) vs force-disconnect of the first (DG p.4) | refused with 106, "duplicated session" |
+| Positions | two queries, member and client level (TA p.129-130); no sign convention | one member-level ask; a `NET` row read with the venue's sign |

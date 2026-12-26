@@ -5,8 +5,10 @@ installed version's `--help`.
 
 ## criterion (the desk's default, 0.8 with `cargo_bench_support` only)
 
-- `cargo bench --bench <name> -- <regex filter>`; through the runner the
-  filter is the positional argument.
+- `cargo bench -p <crate> --all-features --bench <name> -- <regex filter>`
+  (in engine-middleware without `--all-features` the percentile bench is a
+  stub that measures nothing); through the runner the filter is the
+  positional argument.
 - Baselines: `-- --save-baseline main` then `-- --baseline main`. Comparison
   lines are dropped by the runner's stdout filter; read
   `target/criterion/<group>/<id>/change/estimates.json`.

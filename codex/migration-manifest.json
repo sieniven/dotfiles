@@ -125,10 +125,6 @@
       "source": "/Users/niven.sie/.claude/skills/quant-trading-research"
     },
     {
-      "name": "quant-trading-tt",
-      "source": "/Users/niven.sie/.claude/skills/quant-trading-tt"
-    },
-    {
       "name": "quant-trading-validation",
       "source": "/Users/niven.sie/.claude/skills/quant-trading-validation"
     },
@@ -892,8 +888,6 @@
     "/Users/niven.sie/.claude/skills/quant-trading-crypto-struct/SKILL.md": "63e8313d0698336ebb8a335eb9b07dafd7555cc46e1760e315823a5a6c02e64a",
     "/Users/niven.sie/.claude/skills/quant-trading-crypto-struct/references/legacy-python-stack.md": "f98580a0dfaa0e51ae88cb65efe2093a1ae153362be31582bb35927534a3ccc5",
     "/Users/niven.sie/.claude/skills/quant-trading-research/SKILL.md": "13a0126a0c7efc41851817d136cd92493b74713ba179ef5cafd8615c368840b7",
-    "/Users/niven.sie/.claude/skills/quant-trading-tt/SKILL.md": "7878c233c1a04f84628aaadb6cf6b08ae5b6ea09a522d6213d9ccc08b566f6c3",
-    "/Users/niven.sie/.claude/skills/quant-trading-tt/references/tt-fix-and-rest.md": "7751b726a25f79608e25cb41f3c8f0a1e2aefc72a4c43de315e99a2f9410926b",
     "/Users/niven.sie/.claude/skills/quant-trading-validation/SKILL.md": "d4215486e5a90baac8b29e828cb6d2e7ce7acbe9cc39f56669e0c294e0a453f2",
     "/Users/niven.sie/.claude/skills/reth-trie/workflow.md": "73ec08235ad03b54b2d7d056d0a5717e04a8db68cce267ce30bcc8c2a4bea210",
     "/Users/niven.sie/.claude/skills/reth-trie/SKILL.md": "505da4177475dae2c446cd68b2941961da0c2bf88842c055ae05fc3fc0648275",
@@ -1300,7 +1294,6 @@
     "quant-trading-backtesting",
     "quant-trading-crypto-struct",
     "quant-trading-research",
-    "quant-trading-tt",
     "quant-trading-validation",
     "ralph-loop",
     "reth-trie",

@@ -9,17 +9,21 @@ Reads, never writes. Python 3.8+ standard library only.
                        error lines no signature covers, and what an info-level
                        log cannot show. Run this first.
   signatures           print signature rows: --area eng, --id ID, --grep RX
-  check --repo PATH    verify every signature against a checkout's call sites
-                       (drift check; needs log_catalog.py beside this file)
+  check --repo PATH    verify every signature against a checkout's call sites,
+                       every table row parses, and the stamped version is the
+                       checkout's (needs log_catalog.py beside this file)
 
-The signatures are the tables in ../references/signatures-*.md. A finding is a
-line that matched a row, not a diagnosis: read the row's `next check`.
+The signatures are the tables in ../references/signatures-*.md, true of the
+engine-middleware version ../SKILL.md states. A finding is a line that matched
+a row, not a diagnosis: read the row's `next check`.
 """
 import argparse
 import glob
 import os
 import re
 import sys
+
+sys.dont_write_bytecode = True
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 REFS = os.path.join(os.path.dirname(HERE), "references")
@@ -28,25 +32,40 @@ PREFIX = re.compile(r"^(?:[\w.-]+\s+\|\s|[A-Z][a-z]{2}\s+\d+\s[\d:]{8}\s\S+\s[^\
 LINE = re.compile(r"^(\d{4}-\d{2}-\d{2}T[\d:.]+Z)\s+(TRACE|DEBUG|INFO|WARN|ERROR)\s+((?:[\w-]+\{[^}]*\}:\s*)*)([\w:]+):\s(.*)$")
 FIELD = re.compile(r'(?:^|\s)([A-Za-z_][\w.]*)=("(?:[^"\\]|\\.)*"|\S+)')
 EDGE = re.compile(r"^(Ready|Running|Stopping|Resuming) -> (Ready|Running|Stopping|Resuming)\b")
-STAMP = re.compile(r"\bat engine-middleware `([0-9a-f]{7,40})`")
+SKILL = os.path.join(os.path.dirname(HERE), "SKILL.md")
+STAMP = re.compile(r"The tables are true of engine-middleware `(\d+\.\d+\.\d+[^`]*)`")
+SEMVER = re.compile(r"\d+\.\d+\.\d+")
 ROW_ID = re.compile(r"^[a-z]+-[a-z0-9-]+$")
 FAULT_LINE = re.compile(r"pid \d+ fault: (SIGSEGV|SIGBUS|SIGILL|SIGFPE|SIGABRT) at 0x[0-9a-f]+")
-EXITS = ("config load failed", "strategy methods refused", "connectivity could not be", "build failed", "store init failed", "store carry", "the store carry could not be printed", "live clock unavailable", "launch refused", "launch failed error=", "failed to start node", "engine terminated abnormally")
+EXITS = ("config load failed", "strategy methods refused", "connectivity could not be", "build failed", "store init failed", "store carry", "the store carry could not be printed", "live clock unavailable", "launch refused", "launch failed error=", "failed to start node", "engine failed", "engine terminated abnormally")
 RUST_PANIC = re.compile(r"^thread '.*' (?:\(\d+\) )?panicked at ")
 ORDER = {"fault": 0, "degraded": 1, "edge": 2, "benign": 3}
 LEVELS = {"TRACE": 0, "DEBUG": 1, "INFO": 2, "WARN": 3, "ERROR": 4}
 BANNER = "starting engine"
 CLEAN_END = "engine stopped cleanly"
-SILENT_AT_INFO = "this log carries no debug line: venue rejects, an operator's or the strategy's kill-switch trip, risk-gate refusals, unrouted order events and book recovery write nothing at info (see 'Silent at info' in the references)"
+SILENT_AT_INFO = "this log carries no debug line: the engine's own rejects and risk-gate refusals, most refusals before the wire, a kill-switch trip by an operator or the strategy, unrouted order events and book recovery write nothing at info (see rule 5 in SKILL.md and 'Silent at info' in the references)"
+
+
+def load_stamp():
+    """The version SKILL.md says the tables are true of, and its line."""
+    try:
+        with open(SKILL, encoding="utf-8") as fh:
+            for n, line in enumerate(fh, 1):
+                m = STAMP.search(line)
+                if m:
+                    return m.group(1), n
+    except OSError:
+        pass
+    return None, None
 
 
 def load_signatures():
-    rows, stamps = [], set()
+    """Every signature row, and every row of a signature table that does not parse."""
+    rows, bad = [], []
     for path in sorted(glob.glob(os.path.join(REFS, "signatures-*.md"))):
         header = None
         with open(path, encoding="utf-8") as fh:
-            for line in fh:
-                stamps.update(STAMP.findall(line))
+            for n, line in enumerate(fh, 1):
                 if not line.startswith("|"):
                     header = None
                     continue
@@ -54,13 +73,37 @@ def load_signatures():
                 if header is None:
                     header = cells
                     continue
+                signature_table = "id" in header and "match" in header
+                if cells[0] and set(cells[0]) <= set("-: "):
+                    continue
                 if not cells or not ROW_ID.match(cells[0]) or len(cells) != len(header):
+                    if signature_table:
+                        bad.append((os.path.basename(path), n, "%d cells where the header has %d, or no row id" % (len(cells), len(header))))
                     continue
                 row = dict(zip(header, cells))
                 row["file"] = os.path.basename(path)
                 rows.append(row)
     rows.sort(key=lambda r: -len(r.get("match", "")))
-    return rows, sorted(stamps)
+    return rows, bad
+
+
+def workspace_version(repo):
+    """`[workspace.package] version` from the checkout's root Cargo.toml."""
+    try:
+        with open(os.path.join(repo, "Cargo.toml"), encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError:
+        return None
+    section = None
+    for line in text.splitlines():
+        line = line.split("#", 1)[0].strip()
+        if line.startswith("["):
+            section = line.strip("[] ")
+        elif section == "workspace.package":
+            m = re.match(r'version\s*=\s*"([^"]+)"', line)
+            if m:
+                return m.group(1)
+    return None
 
 
 def matcher(row):
@@ -244,7 +287,7 @@ def derived(run, runs):
     if run.tool:
         out.append(("note", "tool-run", "this run is a `%s` invocation, which launches no node and exits by itself" % run.tool))
     if run.clean and "node-duty-unasked" in run.hits:
-        out.append(("fault", "clean-exit-after-duty-death", "the exit was clean (code 0) but a connectivity duty thread died first: the fleet reads this as an ordinary stop"))
+        out.append(("fault", "clean-exit-after-duty-death", "the exit was clean (code 0) but a connectivity duty thread died first: `pgd_up` reads this as an ordinary stop"))
     is_last = run is runs[-1]
     if not ended and not run.panic and not run.fault and run.banner:
         if is_last:
@@ -274,14 +317,14 @@ def derived(run, runs):
     return out
 
 
-def print_run(run, runs, stamps, args):
+def print_run(run, runs, stamp, args):
     b = run.banner
     print("== run %d of %d: L%d-L%d  %s -> %s" % (run.index, len(runs), run.first.n if run.first else 0, run.last.n if run.last else 0, run.first.ts if run.first else "-", run.last.ts if run.last else "-"))
     if b:
         print("binary %s  version %s  middleware %s" % (b.get("binary", "?"), b.get("version", "?"), b.get("middleware", "?")))
-        commit = b.get("middleware", "").rpartition("-")[2]
-        if stamps and commit and not any(commit.startswith(s) or s.startswith(commit) for s in stamps):
-            print("VERSION: the signature tables are stamped at %s and this node ran %s. Message text moves between versions: check any row you lean on with log_catalog.py on a checkout of that commit" % (", ".join(stamps), b.get("middleware")))
+        ran = SEMVER.match(b.get("middleware", ""))
+        if stamp and ran and ran.group(0) != stamp:
+            print("VERSION: the signature tables are true of engine-middleware %s and this node ran %s. Message text moves between versions: check any row you lean on with log_catalog.py on a checkout of the node's commit" % (stamp, b.get("middleware")))
     else:
         print("no `%s` line: the log starts mid-run or is not a node's stderr" % BANNER)
     extra = derived(run, runs)
@@ -329,7 +372,8 @@ def print_run(run, runs, stamps, args):
 
 
 def cmd_triage(args):
-    rows, stamps = load_signatures()
+    rows, _ = load_signatures()
+    stamp, _ = load_stamp()
     if not rows:
         print("node_triage: no signature rows found under %s" % REFS, file=sys.stderr)
         return 2
@@ -350,12 +394,13 @@ def cmd_triage(args):
             print("showing the last %d runs; --run N shows one, --max-runs raises the cap" % args.max_runs)
             keep = runs[-args.max_runs:]
         for run in keep:
-            print_run(run, runs, stamps, args)
+            print_run(run, runs, stamp, args)
     return 0
 
 
 def cmd_signatures(args):
-    rows, stamps = load_signatures()
+    rows, _ = load_signatures()
+    stamp, _ = load_stamp()
     rx = re.compile(args.grep, re.I) if args.grep else None
     shown = 0
     for row in sorted(rows, key=lambda r: (r["file"], r["id"])):
@@ -369,7 +414,7 @@ def cmd_signatures(args):
         print("%s  [%s] %s %s" % (row["id"], row.get("class", "?"), row["level"], row["target"]))
         for key in ("match", "fields", "means", "usual cause", "next check", "at"):
             print("    %-11s %s" % (key + ":", row.get(key, "")))
-    print("%d row(s); stamped at %s" % (shown, ", ".join(stamps) or "?"))
+    print("%d row(s); true of engine-middleware %s" % (shown, stamp or "?"))
     return 0 if shown else 1
 
 
@@ -384,8 +429,16 @@ def cmd_check(args):
         print("node_triage: %s has no crates/ directory" % args.repo, file=sys.stderr)
         return 2
     sites = log_catalog.scan(args.repo, False)
-    rows, stamps = load_signatures()
+    rows, unparsed = load_signatures()
     bad = 0
+    for name, n, why in unparsed:
+        bad += 1
+        print("UNPARSED %s:%d: a signature table row the loader cannot read (%s): a pipe inside a cell, or a missing column" % (name, n, why))
+    stamp, stamp_line = load_stamp()
+    version = workspace_version(args.repo)
+    if stamp is None or stamp != version:
+        bad += 1
+        print("VERSION: SKILL.md:%s states engine-middleware %s and the checkout's Cargo.toml [workspace.package] version is %s: edit the sentence \"The tables are true of engine-middleware `...`.\" in SKILL.md" % (stamp_line or "?", stamp or "no version", version or "absent"))
     for row in sorted(rows, key=lambda r: r["id"]):
         text = row["match"]
         path = os.path.join(args.repo, row.get("at", "").rpartition(":")[0])
@@ -398,8 +451,8 @@ def cmd_check(args):
             why = "no %s call site's message contains %r" % (row["target"], text)
         if not ok:
             bad += 1
-            print("DRIFT %s: %s" % (row["id"], why))
-    print("%d of %d signature row(s) no longer match this checkout (tables stamped at %s)" % (bad, len(rows), ", ".join(stamps) or "?"))
+            print("DRIFT %s (%s): %s" % (row["id"], row["file"], why))
+    print("%d problem(s) over %d signature row(s) (tables true of engine-middleware %s; checkout at %s)" % (bad, len(rows), stamp or "?", version or "?"))
     return 1 if bad else 0
 
 
@@ -415,7 +468,7 @@ def main(argv=None):
     t.add_argument("--width", type=int, default=260)
     t.set_defaults(fn=cmd_triage)
     s = sub.add_parser("signatures")
-    s.add_argument("--area", help="id prefix: eng, node, cs, apex, dbn, mock")
+    s.add_argument("--area", help="id prefix: eng, node, cs, okx, apex, dbn, mock")
     s.add_argument("--id")
     s.add_argument("--grep")
     s.set_defaults(fn=cmd_signatures)
