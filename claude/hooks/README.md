@@ -141,6 +141,16 @@ dry run by default, `--apply` to act, `--settings` to replace a differing
 `settings.json`. It is idempotent, never touches skills or files the repo does
 not provide, and never overwrites an existing `CLAUDE.local.md`.
 
+`../scripts/repo_copies.py` finds drift between this harness and the skills,
+agents and rules that `engine-middleware`, `strategy-mm-maker` and
+`strategy-deployment` commit under `.claude/`, which a personal skill of the
+same name shadows. It compares each repository's copy at a git ref
+(`origin/main`), never its working tree, and a reviewed difference is recorded
+with `--accept` in `../repo-copies.lock.json`. Until that file exists it only
+counts the pairs that differ and exits 0; `--list` shows them. `scripts/check`
+runs it, and shows it as SKIP when no repository is checked out beside this one
+or nothing has been accepted yet.
+
 ## Tests
 
 ```sh
