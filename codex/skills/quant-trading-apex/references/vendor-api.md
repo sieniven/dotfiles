@@ -428,6 +428,6 @@ return codes are not ErrorIDs.
 | Depth record | five levels confirmed, plus settlement, open/high/low/close and implied fields (MD p.21-22); full record per change | `Reference`, `MarketStats`, `Clear`, ten levels |
 | Absent values | DBL_MAX (DG p.9) | `f64::MAX`, NaN for unset limits |
 | Price errors | 49/50 limits, 125/126 bands (TA p.146, p.149) | both `InvalidPrice` |
-| Login refusals | 3, 45, 60, 62, 64, 65, 100, 106, plus 59 and 107 (TA p.35, p.147-148) | 60 named; any refusal is `Fatal` on order entry |
+| Login refusals | 3, 45, 60, 62, 64, 65, 100, 106, plus 59 and 107 (TA p.35, p.147-148) | 60 named; 45 deferred and retried from 1 s doubling to 15 s; any other refusal is `Fatal` on order entry, and a deferral with backoff on the feed |
 | Second login | 106 "duplicated session" (TA p.35) vs force-disconnect of the first (DG p.4) | refused with 106, "duplicated session" |
-| Positions | two queries, member and client level (TA p.129-130); no sign convention | one member-level ask; a `NET` row read with the venue's sign |
+| Positions | two queries, member and client level (TA p.129-130); no sign convention | one member-level ask; a `NET` row read with the venue's sign as it stands, which the seat has only ever answered flat |

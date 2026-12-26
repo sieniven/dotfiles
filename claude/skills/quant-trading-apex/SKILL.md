@@ -77,7 +77,7 @@ production has four name servers, two primary and two DR.
 No manual covers these. The venue answered the first group directly in
 October 2026:
 
-- A `NET` position row is signed.
+- A `NET` position row is signed; the seat has only ever answered flat.
 - `IsAutoSuspend` is suspend-on-disconnect: after a re-login the seat
   re-activates or deletes each suspended order.
 - Market data is topic 111, `scope: single`.
@@ -107,7 +107,9 @@ Observed on UAT:
 - A callback never waits, never allocates in steady state, and never logs
   per record at `debug`. Market data is decoded on the arriving thread.
 - `Down` at the first sign, `Fatal` only when the source cannot recover
-  alone, `Up` only when both legs are logged in and positions are stated.
+  alone. Order entry says `Up` only once its ladder has settled with
+  positions stated, whatever the feed reads; the feed says `Up` only on an
+  accepted market-data login; recovery returns `Ready` only with both.
 - Read a run with `--nocapture`: the venue's error code appears only in the
   log, and `pgd_apex_sys::lookup` holds the table. On this machine the
   test-running rules in `~/.claude/CLAUDE.local.md` and the repo's own

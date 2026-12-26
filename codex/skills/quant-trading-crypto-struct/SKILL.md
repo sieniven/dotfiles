@@ -56,12 +56,15 @@ The PDFs are Git LFS objects: where a clone holds only pointer files,
   alone. A login answer lists the account's open orders (omitting
   `PENDING_NEW`) and positions, and its `capabilities`: time-in-force and
   order-type lists, wallets, whether amends are allowed, `rateLimitLoad`
-  keys. `accountStatus` moves between OK, `EXCHANGE_BUSY`, `BLOCKED`,
+  keys (no exchange lists that capability). `accountStatus` moves between OK, `EXCHANGE_BUSY`, `BLOCKED`,
   `DISCONNECTED`, `BANNED`, `UNASSIGNED`, `MANUAL_SHUTDOWN` and
   `EMERGENCY_SHUTDOWN`; a minimal reconnect mode says orders absent from the
   message may be assumed gone. The normalised protocol has **no order, fill
-  or position query**: a login or a status is the whole answer, and
-  positions are pushed only on a change, before the fill they contain. Its
+  or position query**: a login or a status is the whole answer. The
+  specification pushes positions only on a change, before the fill they
+  contain; live, a push may follow its fill or precede it, and an idle
+  account is restated every second or two (engine-middleware's
+  `docs/venues/CRYPTOSTRUCT.md`). Its
   own clocks: `tentative_reject_timeout_s` (3), `account_login_timeout_s`
   (28), `unused_account_disconnect_delay_m`. It cancels a session's resting
   orders on client disconnect, best effort and scoped to the orders that
@@ -72,9 +75,10 @@ The PDFs are Git LFS objects: where a clone holds only pointer files,
   names an own order by `ownOrderId` (uuid) and `clientOrderId`, the
   exchange's by `exchangeOrderId`, takes batched requests (ten is Bybit's
   documented batch size; the adapter splits a batch past an exchange's cap
-  and answers it over several `cancelResponse` messages), and names
-  `retryTimeNs` on its `RATE_LIMIT_EXCEEDED` refusal alone: the earliest the
-  limit may be back, reserving nothing. Derivatives sit in exchange-specific
+  and answers it over several `cancelResponse` messages), and names a
+  `retryTimeNs` on an exchange's rate refusal (`RATE_LIMIT_EXCEEDED` or
+  `RATE_LIMIT_BLOCKED_AFTER_EXCEEDED`): the earliest the limit may be back,
+  reserving nothing. Its own limiter's `RATE_LIMIT_EXCEEDED` names none. Derivatives sit in exchange-specific
   wallets (`derivatives`, `inverse`, `cross_margin`…), the node document's
   to get right. To learn what a push carries, log a read-only `TaSession`
   from engine-middleware's `scripts/cs-judge.py` beside the node rather than

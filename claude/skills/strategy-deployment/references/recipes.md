@@ -103,8 +103,8 @@ so a control-plane read other than `just status` is the operator's to run.
 
 `just control <s> <command> [section] [depth]`. `control.sh` mints a fresh
 `cmd_id` on every call for `start`, `stop`, `trip`, `clear`, `drain` and
-each step of `cycle`, and curl does not retry, so running one again is a new
-command, never a replay. A `strategy` method carries no `cmd_id` and is
+each command `cycle` sends, and curl does not retry, so running one again is
+a new command, never a replay. A `strategy` method carries no `cmd_id` and is
 never cached: each call reaches the strategy.
 What a repeat does is the node's (engine-middleware's `docs/STRATEGY.md`,
 "The lifecycle from outside"): `start` at `Running` or `Resuming` is a
