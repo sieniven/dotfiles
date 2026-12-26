@@ -218,8 +218,8 @@ not claims of equivalence to Claude models:
 
 Custom roles in `~/.codex/agents/*.toml` pin their model and effort. Honor those
 pins; do not substitute an inherited model. The main session uses
-`gpt-6.1-sol` with xhigh effort. Claude's Fable/advisor setting is not a Codex
-model and is not copied verbatim.
+`gpt-6.1-sol` with xhigh effort. Claude's Fable setting is not a Codex model
+and is not copied verbatim.
 
 ## Machine-local and repository context
 

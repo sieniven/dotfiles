@@ -60,8 +60,8 @@
       "Read(~/.claude/**)",
       "Read(~/Downloads/**)",
       "Read(//tmp/**)",
-      "Edit(/Users/niven.sie/dev/**)",
-      "Edit(/Users/niven.sie/.claude/**)",
+      "Edit(~/dev/**)",
+      "Edit(~/.claude/**)",
       "WebFetch(domain:github.com)",
       "WebFetch(domain:raw.githubusercontent.com)",
       "WebSearch"
@@ -216,7 +216,6 @@
       "effortLevel": "xhigh"
     }
   },
-  "advisorModel": "fable",
   "skillListingBudgetFraction": 0.015,
   "autoUpdatesChannel": "latest",
   "tui": "default",

@@ -91,18 +91,18 @@ perp-DEX order books. Each subdirectory groups independent git repos, named
   cannot edit that check, and set a max iteration count. Stop and report when two
   consecutive checkpoints show no progress or the same failure repeats.
 
-## Advisor
+## Second read
 
-The `advisor` tool (a stronger reviewer that sees the full transcript) is configured
-via `advisorModel` in `~/.claude/settings.json`. Consult it at these points, not
-only when stuck:
+Hand the `verifier` agent, which tries to refute a claim and sees nothing else, the
+plan or the conclusion, the evidence for it and what would refute it, and act on its
+CONFIRMED, REFUTED or UNVERIFIABLE. Do it at these points, not only when stuck:
 
 - **Before a large plan** — before committing to an approach for a multi-file
   change, refactor, new feature, or audit.
 - **When the same error appears twice** — a repeated failure means the current
   approach is not converging; get a second read before a third try.
 - **Before marking a long task done** — make the deliverable durable first (file
-  written, result saved), then consult the advisor before declaring done.
+  written, result saved), then hand it to the verifier before declaring done.
 
 ## Sessions and context
 
