@@ -154,8 +154,9 @@ it. It reads:
   that names no process or a process that pins no thread, for a pin on a
   core that is not isolated, for two processes on one core, and for a
   thread sharing the engine thread's core;
-- any other task last seen on the cores, the kernel's per-core threads
-  aside: `FAIL`;
+- any other task last seen on the cores: `FAIL`, except a kernel thread
+  bound to that one core, a thread of the node's pinned there, and a
+  zombie;
 - one second of interrupt counts, and of each pinned thread's share of
   the core, time waited and timeslices: `warn` when a thread alone on its
   core waited at all, or a time-shared one waited longer than 100 µs a

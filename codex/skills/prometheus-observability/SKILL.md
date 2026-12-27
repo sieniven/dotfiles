@@ -37,10 +37,10 @@ test-file schema, client snippets and the primary references are in
   `crates/strategy/src/observe/`; its own dashboard (`deploy/grafana/mm.json`,
   uid `mm`), scrape config and provisioning live under `deploy/`, and
   `just dashboard` brings them up. Its `monitor/` is a Rust workspace of its
-  own: a read-only process that serves the desk's web pages and pages when
-  an account's order entry is down. It exports no series. Its Python is the
-  ops process (`monitor/ops/`), the pager (`monitor/telecaller/`) and two
-  helper scripts under `monitor/scripts/`.
+  own: a process that serves web pages about the strategy and its own
+  settings, and pages when an account's order entry is down. It exports no
+  series. Its Python is the ops process (`monitor/ops/`), the pager
+  (`monitor/telecaller/`) and two helper scripts under `monitor/scripts/`.
 - Rules and dashboards are code: in git, linted, unit-tested, reviewed.
 
 ## Metrics

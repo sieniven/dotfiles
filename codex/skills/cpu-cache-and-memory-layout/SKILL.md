@@ -206,13 +206,22 @@ middleware, not it. What applies there is the layout for the thread that
 owns the data and the working set one event touches:
 
 - A symbol is a dense index, `SymbolId`, into the strategy's slots: a
-  callback finds the symbols it concerns by walking a small route table
-  keyed on instrument and account indices, then reaches each one's state
-  by index, never by a lookup by label.
+  market or order callback finds the symbols it concerns by walking a
+  small route table keyed on instrument and account indices, and the
+  timer walks every slot; from a `SymbolId` to its state is a computed
+  load. No market or order callback finds a symbol by label. Where a
+  callback ends in `end_callback`, that looks up each symbol's saved day
+  start by label, and the operator-command callback finds its symbol by
+  name.
+- A market or order event takes a turn in the one `MmEngine` whose
+  instrument it is; a connection change and the node's start or stop are
+  offered to every symbol, and the timer gives a turn to each symbol that
+  is due.
 - Money is `rust_decimal::Decimal`: 16 bytes and software arithmetic,
   where the engine's ticks and lots are one word and one instruction. The
   conversion is in one place, `crates/engine/src/units.rs`, and exact but
-  for `ticks_under`, which floors a price that is on no grid.
+  for `ticks_under`, which rounds a price that is on no grid to nine
+  places, then floors it to the grid.
 - `crates/strategy/benches/turn.rs` times one turn of the node on a real
   engine, and is where the per-event working set and its misses get a
   number: a layout change that is claimed to help is unmeasured until it
