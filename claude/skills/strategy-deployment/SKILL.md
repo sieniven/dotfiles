@@ -261,6 +261,16 @@ The journal keeps what `journald.conf` allows and drops the oldest past
 that; `logs/` keeps a week. Copy a run's log before it ages out. A debugger
 works on the copy, never on the host; `logs-reader` reads it.
 
+`logs/<s>.log` holds the journal's lines for the unit as printed, with no
+journald prefix: the node's own, and systemd's lines about the unit around
+them. `logs/<s>.cursor` (`.cursor.bad` once set aside) and
+`logs/<s>.logrotate` beside it are the copier's state, not logs. A copier's
+first start skips what the journal already holds of the service, so the
+copy begins at the node's first line only when the copier ran before the
+node, as `just run` arranges. A run whose launcher's summary is in neither
+the copy nor its rotated files began before the copier did: read its first
+lines from the journal while it keeps them.
+
 ## What the repository does not define
 
 - How `NODE_BIN` is built and reaches the host. The strategy repositories

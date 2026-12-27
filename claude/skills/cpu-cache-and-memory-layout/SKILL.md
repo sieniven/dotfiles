@@ -181,21 +181,42 @@ working set.
 
 ## The desk's code
 
-`engine-middleware` at `b2bc835`:
+`engine-middleware` at `4.0.0`:
 
-- `pgd_runtime::StateCell` is a `CachePadded<AtomicU8>`: every published
-  cell owns its line; a publish is one release store and the hot read one
-  relaxed load.
-- The metrics store and the lanes pad each shared atomic
+- `pgd_runtime::StateCell` (`crates/runtime/src/cell.rs`) is a
+  `CachePadded<AtomicU8>`: every published cell owns its line; a publish
+  is one release store and the hot read one relaxed load.
+- The metrics store (`crates/metrics/src/store.rs`) and the lanes
+  (`crates/connectivity/src/ingress.rs`) pad each shared atomic
   (`Box<[CachePadded<AtomicI64>]>`, padded ring indices). With
   crossbeam-utils 0.8 that is 128 bytes a cell on x86-64.
-- The mirror's slot is laid out by cache line: the active word and the
-  first copy on one line, the second copy starting a line of its own.
-- `assert_pod_layout!`, `assert_abi!` and `assert_enum_abi!` pin a
-  record's size, alignment and every field offset at compile time.
+- The mirror's slot (`crates/runtime/src/mirror/`) is laid out by cache
+  line: the active word and the first copy on one line, the second copy
+  starting a line of its own.
+- `assert_pod_layout!`, `assert_abi!` and `assert_enum_abi!`
+  (`crates/runtime/src/layout.rs`) pin a record's size, alignment and
+  every field offset at compile time.
 - `docs/BENCHMARKS.md` budgets one ring hop between cores at 50 ns and
   reports the same-thread push and pop beside it as a floor, since on one
   core both index lines stay exclusive.
+
+`strategy-mm-maker` at `1.4.0` runs on the engine's one thread, so no line
+in its crates is written by two threads: the padding rules bind the
+middleware, not it. What applies there is the layout for the thread that
+owns the data and the working set one event touches:
+
+- A symbol is a dense index, `SymbolId`, into the strategy's slots: a
+  callback finds the symbols it concerns by walking a small route table
+  keyed on instrument and account indices, then reaches each one's state
+  by index, never by a lookup by label.
+- Money is `rust_decimal::Decimal`: 16 bytes and software arithmetic,
+  where the engine's ticks and lots are one word and one instruction. The
+  conversion is in one place, `crates/engine/src/units.rs`, and exact but
+  for `ticks_under`, which floors a price that is on no grid.
+- `crates/strategy/benches/turn.rs` times one turn of the node on a real
+  engine, and is where the per-event working set and its misses get a
+  number: a layout change that is claimed to help is unmeasured until it
+  shows there.
 
 ## Measuring
 

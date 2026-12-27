@@ -21,10 +21,26 @@ test-file schema, client snippets and the primary references are in
   justfile has `metrics-codegen`, it **generates** the committed Grafana
   dashboards, alert rules and promtool scenarios from the registry and diffs
   them in tests, so never hand-edit one; change the registry or the codegen
-  and regenerate. Where it has none, the workspace ships the registry and its
+  and regenerate; there its `just lint` needs promtool, which `just setup`
+  installs at the pinned version (`scripts/checks/install-promtool.sh`, into
+  `~/.cargo/bin`). Where it has none, the workspace ships the registry and its
   contract test and no dashboards or rules: those live in the strategy and
   monitor repos. On this machine promtool lives in
   `~/.cache/claude-scratch/bin`.
+- A strategy on engine-middleware gets its own series as handles from
+  `custom_gauge`, `custom_counter` (an `i64` value) or `custom_histogram`,
+  exported with the `pgd_custom_` prefix. engine-middleware's `alert!` and
+  `page!` macros key their dedupe window on the call site, so each alert
+  condition needs its own line. The engine's own series are the
+  middleware's, never redefined in a strategy repo.
+- strategy-mm-maker's node publishes its `pgd_custom_*` series from
+  `crates/strategy/src/observe/`; its own dashboard (`deploy/grafana/mm.json`,
+  uid `mm`), scrape config and provisioning live under `deploy/`, and
+  `just dashboard` brings them up. Its `monitor/` is a Rust workspace of its
+  own: a read-only process that serves the desk's web pages and pages when
+  an account's order entry is down. It exports no series. Its Python is the
+  ops process (`monitor/ops/`), the pager (`monitor/telecaller/`) and two
+  helper scripts under `monitor/scripts/`.
 - Rules and dashboards are code: in git, linted, unit-tested, reviewed.
 
 ## Metrics

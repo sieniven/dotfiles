@@ -120,8 +120,8 @@ EOF
 - Title: conventional commits, `<type>(<scope>): <subject>`, <=72 chars.
 - `--draft` when the branch is knowingly incomplete.
 - **No `🤖 Generated with` footer on PR bodies** — that convention is for
-  commits (see [git-commit](../git-commit/SKILL.md)); the user's own PRs
-  don't carry it.
+  commits in a repo that sets no authorship rule of its own (see
+  [git-commit](../git-commit/SKILL.md)); the user's own PRs don't carry it.
 
 ## Reply to the user
 

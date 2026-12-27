@@ -18,10 +18,12 @@ baseline (rule ids in brackets point into the Guidelines; links at the end);
 this file holds what they leave open, the places it deviates from either, and
 what a low-latency trading codebase adds. In this workspace most C++ is the
 vendor-SDK shim compiled by a Rust `build.rs` through the `cc` crate, plus
-standalone tools and benchmarks. Latency budgets live in the `quant-trading`
-skill; measurement in `systems-benchmarking`. **Hot path** means the code a
-profile shows between market data and order send; everything else is cold
-and stays simple.
+standalone tools and benchmarks. A repository's own `CLAUDE.md` and
+`.claude/rules/` win wherever they differ from this file, except the machine's
+test-runner rule in the global CLAUDE.md. Latency budgets live in the
+`quant-trading` skill; measurement in `systems-benchmarking`. **Hot path**
+means the code a profile shows between market data and order send; everything
+else is cold and stays simple.
 
 ## Build and toolchain
 
@@ -31,6 +33,11 @@ and stays simple.
   release); `CMAKE_EXPORT_COMPILE_COMMANDS ON` so clangd and clang-tidy see
   the real flags. No C++20 modules; coroutines only through one vetted
   library per repo, never a hand-written promise or awaitable type.
+- A shim built by a `cc` `build.rs` takes the standard that `build.rs` names
+  (`.std("c++17")`). An item below that needs a newer standard takes its
+  equivalent in the one named, or the standard is raised in `build.rs` as a
+  change of its own, never in passing. The CMake items here apply to a
+  standalone tool that brings its own build, not to a `cc`-built shim.
 - Targets, not variables: `target_include_directories`,
   `target_link_libraries` with `PRIVATE`/`PUBLIC` chosen deliberately.
   Dependencies pinned: `FetchContent` to a commit hash, otherwise vcpkg or
@@ -241,6 +248,10 @@ and stays simple.
   namespace, not a class of statics; file-local names in an anonymous
   namespace in `.cc` files only (`google-build-namespaces`). `extern "C"`
   exports carry the project prefix, because C has no namespaces.
+- At an FFI boundary a `.h` is a claim that C can include it: the build
+  compiles each boundary `.h` as C, so a C++ construct drifting into the
+  boundary fails there rather than in the other language's hand-written
+  externs. C++-only declarations go in a `.hpp`.
 - No macro where an `inline`/`constexpr` function, `enum class` or
   `constexpr` variable works; one that must exist is `PROJECT_`-prefixed,
   defined next to its use and `#undef`'d after, never exported from a header
@@ -264,6 +275,12 @@ and stays simple.
   one behaviour per test; error and boundary branches covered.
 - `static_assert` layout tests for every wire and FFI struct; decoders have a
   libFuzzer target seeded with captured frames; sanitizer builds run in CI.
+- An FFI layout is proven from both sides: the shim's `static_assert`s and
+  the other language's size, alignment and offset assertions. A struct
+  crossing the boundary changes both in the same PR.
+- A vendor SDK opened by name at runtime, not linked, is tested against a
+  stand-in shared library the repo builds, so no test needs the vendor's
+  binary.
 - Micro-benchmarks with Google Benchmark (`DoNotOptimize`, `ClobberMemory`),
   reported per `systems-benchmarking`.
 - The machine-local section of the global CLAUDE.md applies to C++ test and

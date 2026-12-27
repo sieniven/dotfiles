@@ -43,7 +43,12 @@ the source wins: say so, and propose the fix to this skill with `/learn`.
 
 The Trading Adapter manual carries the order-entry protocol as its section 2;
 when it and the order-entry specification disagree, say which one you read.
-The PDFs are Git LFS objects: where a clone holds only pointer files,
+The module's test copy of the schema,
+`crates/connectivity/src/cryptostruct/testdata/marketdata-sbe-schema.xml` in
+engine-middleware, matched the manual's byte for byte when the manuals were
+added: a difference means one of them moved. The PDFs are Git LFS objects:
+the cargo checkout a strategy repository pins holds only their pointer files,
+so read them from a clone of engine-middleware, where
 `git lfs pull --include='manuals/**'` fetches them. Read one page with
 `pdftotext -f N -l N <file> -` or the Read tool's `pages`.
 
@@ -105,8 +110,9 @@ The PDFs are Git LFS objects: where a clone holds only pointer files,
   market-data adapters (`s3://pgd-marketdata/md/`), which its backtest
   replays.
 
-Open questions for the venue and known gaps are the checkboxes of the venue's
-roadmap issue on GitHub; no document and no skill carries that list.
+Open questions for the venue and known gaps are the checkboxes of the
+CryptoStruct roadmap issue in engine-middleware's GitHub issues; no document
+and no skill carries that list.
 
 ## Legacy stack, trading today
 
@@ -120,11 +126,13 @@ The self-contained Rust mm/hedger bot (`strategy-exchange-mm-hedger-bot`)
 has no strategy trait, a crash-and-restart failure model and load-bearing
 `dry_run`, `reduceOnly` and max-notional checks. Everything is `Decimal`,
 normalised to USDT, rounded at order send. Monitors codegen from
-`MetricSpec`. The replacement is `engine-middleware`, whose strategy document
+`MetricSpec`. The replacement is `engine-middleware`, whose `docs/STRATEGY.md`
 copies the callback names so a port is a transcription with four
 differences: fills as deltas, integer ticks and lots, `Option` for absence,
-positions derived from own fills. The full facts, gaps and the porting table
-are in [references/legacy-python-stack.md](references/legacy-python-stack.md).
+positions derived from own fills. strategy-mm-maker is its own market maker on
+engine-middleware, not that bot's port. The full facts, gaps and the porting
+table are in
+[references/legacy-python-stack.md](references/legacy-python-stack.md).
 The backtester that runs these strategies on recorded data, its fill-model
 defaults and the Tardis feeds are `quant-trading-backtesting`'s.
 

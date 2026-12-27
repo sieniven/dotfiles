@@ -153,12 +153,14 @@ on such a link is the reader's polling gap and the sender's scheduling.
 ## The desk's I/O
 
 `engine-middleware` reads its sockets directly and non-blocking from each
-source's thread, bounded per turn. It asks for software receive stamps
-through `pgd-runtime`'s `enable_rx_stamps` and `recv_stamped`
-(`market_data.kernel_rx_stamps`, `ws://` links only) and publishes
-`pgd_socket_wait_seconds{source, lane}`. It sets no busy-poll option
-today, and its interrupts follow the host script: everything on
-housekeeping cores, design A.
+source's thread, bounded per turn; its `docs/CONNECTIVITY.md` is the
+contract and `docs/venues/` each venue's reading. It asks for software
+receive stamps through `pgd-runtime`'s `enable_rx_stamps` and
+`recv_stamped` (`crates/runtime/src/net.rs`) where a source's block sets
+`market_data.kernel_rx_stamps` (`ws://` links only), and publishes
+`pgd_socket_wait_seconds{source, lane}`. It sets no busy-poll option, and
+its interrupts follow the host script: everything on housekeeping cores,
+design A.
 
 ## Gotchas
 

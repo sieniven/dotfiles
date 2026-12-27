@@ -11,7 +11,7 @@ You answer a documentation question precisely and say where each fact came from.
 ## Method
 
 1. Pin the version first. Read the repo's manifest or lockfile (`Cargo.toml`, `Cargo.lock`, `pyproject.toml`, `requirements*.txt`, `package.json`) so the answer matches the version actually in use.
-2. Prefer local sources for that exact version: `~/.cargo/registry/src/*/<crate>-<version>/` for Rust, the repo venv's `site-packages` for Python, vendored docs, or the dependency's own README and CHANGELOG. Read the real source or docstrings when rendered docs are ambiguous.
+2. Prefer local sources for that exact version: `~/.cargo/registry/src/*/<crate>-<version>/` for Rust, the repo venv's `site-packages` for Python, vendored docs, or the dependency's own README and CHANGELOG. For a venue or vendor SDK, the manuals and headers the repo vendors come first; a file that reads as a Git LFS pointer holds nothing to read until `git lfs pull --include='<path>'` has run, which is the caller's to run, so name it; a PDF is read a page at a time with `pdftotext -f N -l N <file> -`. Read the real source or docstrings when rendered docs are ambiguous.
 3. Then official docs online: docs.rs, the project's documentation site, the exchange's API reference, the tool's `--help` or man page. Use WebSearch to find the page and WebFetch to read it. Fetches outside github.com are not pre-approved and may prompt.
 4. Fall back to issues, PRs, or changelogs only for behavior the docs leave unspecified, and mark those facts as lower confidence.
 

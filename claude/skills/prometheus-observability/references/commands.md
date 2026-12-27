@@ -19,7 +19,9 @@ curl -X POST http://localhost:9090/-/reload   # needs --web.enable-lifecycle; or
 
 On this machine promtool is `~/.cache/claude-scratch/bin/promtool`. An
 engine-middleware checkout whose justfile has `metrics-codegen` regenerates
-rules, scenarios and dashboards with `just metrics-codegen`.
+rules, scenarios and dashboards with `just metrics-codegen`, and installs its
+pinned promtool with `scripts/checks/install-promtool.sh` (its `just setup`,
+into `~/.cargo/bin`).
 
 ## Rule unit test file
 

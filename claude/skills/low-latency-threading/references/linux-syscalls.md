@@ -94,7 +94,11 @@ its creator's name, so a helper the `engine` thread starts unnamed reads
 
 - One module owns each family of calls behind a safe API (affinity, the
   shared mapping, the signal handler, socket options). No other module
-  names `libc`.
+  names `libc`. In engine-middleware the system calls live in
+  `pgd-runtime`'s `thread`, `mirror`, `fault` and `net`, with `dlopen` in
+  `pgd-apex-sys`'s bridge; elsewhere `libc` appears only for errno
+  constants (the Databento transport) and in a probe binary. `unsafe` is
+  forbidden outside `pgd-runtime` and `pgd-apex-sys`.
 - Every block carries `// SAFETY:` naming the invariant: the length passed
   is the buffer's, the index is below the set size, the pointer outlives
   the call.
