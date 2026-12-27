@@ -152,7 +152,7 @@ Each row, with the questions and evidence that settle it, is in
 | System | Its skill | Known facts |
 | --- | --- | --- |
 | a node on `engine-middleware` (targets starting `pgd::`) | `engine-middleware-debugging` | stderr only; states and stops are logged; a triage script |
-| the venue behind it | `quant-trading-crypto-struct`, `quant-trading-apex`, `quant-trading-tt` | what the venue's sessions, ids and backstops do |
+| the venue behind it | `quant-trading-crypto-struct`, `quant-trading-apex` | what the venue's sessions, ids and backstops do |
 | the Rust maker and hedger bot | its README, the safeguards catalogue | one container per asset, log appended to `logs/<asset>.log`; a trading-stream disconnect is fatal by design and the supervisor restarts it; state is rebuilt from the venue at login |
 | the Python engine stack | `quant-trading-crypto-struct`, its legacy-stack reference | callbacks on `StrategyBase`; its own log format |
 | a monitor or its alerts | `prometheus-observability` | what a rule measures and its hold time |

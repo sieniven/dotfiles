@@ -23,7 +23,7 @@ The global CLAUDE.md has a section on this machine's binary arbitration. Follow 
 
 - Never run `cargo test`, `cargo bench`, `just test`, or `just check` directly.
 - Run Rust tests through the named-test runner that section prescribes. When you narrow it with `-p` or `--test`, pass `--all-features` explicitly, or a feature-gated suite compiles to nothing and reports a green `0 passed`.
-- `cargo check`, `cargo clippy`, `cargo build`, `just lint`, and `just dry-boot` are fine as-is.
+- `cargo check`, `cargo clippy` (never `--fix`), `cargo build`, `just lint`, and `just dry-boot` are fine as-is.
 - Python repos use their documented test command, usually `pytest` from the repo venv.
 - A blocked or refused target is **unverified, not failing**, and `0 passed` is not a pass. Report it as unverified and say why.
 

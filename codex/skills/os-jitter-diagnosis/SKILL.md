@@ -141,12 +141,32 @@ that VM's.
 ## The desk's host check
 
 `strategy-deployment`'s `scripts/isolate-cores.sh --check [--pid PID]`
-(`just isolate-check`, `just check-node <strategy>`) is levels 0 and 1 in
-one command: the sysfs lists against the request, every interrupt's
-effective mask, each pinned thread's core and whether it is alone or
-time-shared, anything else last seen on the cores, and one second of
-interrupt and scheduler deltas. It does not trace. Read its `FAIL` and
-`warn` lines as the attribution's starting evidence, not as the verdict.
+is levels 0 and 1 in one command. `just isolate-check` runs it against the
+host; `just check-node <strategy>` adds the running node's pid from its
+launch record, and strategy-deployment's settings make an agent ask before
+it. It reads:
+
+- the sysfs isolation lists against the request: `FAIL` when `isolated`
+  or `nohz_full` differ;
+- every interrupt's effective mask: `warn` for each one routed to an
+  isolated core;
+- each pinned thread's core, as alone or time-shared: `FAIL` for a pid
+  that names no process or a process that pins no thread, for a pin on a
+  core that is not isolated, for two processes on one core, and for a
+  thread sharing the engine thread's core;
+- any other task last seen on the cores, the kernel's per-core threads
+  aside: `FAIL`;
+- one second of interrupt counts, and of each pinned thread's share of
+  the core, time waited and timeslices: `warn` when a thread alone on its
+  core waited at all, or a time-shared one waited longer than 100 µs a
+  run.
+
+It does not trace and its window is one second. Where the kernel keeps no
+per-task scheduler statistics, or a container masks `/proc/interrupts`, it
+says the figure is not measured. Read its `FAIL` and `warn` lines as the
+attribution's starting evidence, not as the verdict. `just host-status`
+says whether the running kernel's isolation is the one the next boot
+would bring.
 
 ## Report
 

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Run every check this repo's CI runs, from the repo root, and end GREEN or RED.
 
-Steps: Claude harness lint, Claude hook tests, Codex validate, Codex hook tests.
+Steps: Claude harness lint, Claude hook tests, Claude skill tests, repo copies
+(drift against the repositories' committed copies; SKIP when none is checked
+out or no difference has been accepted yet), Codex validate, Codex hook tests.
 Uses the interpreter it was started with. Codex validate needs Python 3.11+
 (tomllib) and PyYAML; without them that step is reported SKIP, which is not a
 failure. Every step runs even after a failure. Exit 0 only on GREEN.
@@ -25,11 +27,21 @@ def validate_skip_reason():
     return None
 
 
+def repo_copies_skip_reason():
+    try:
+        proc = subprocess.run([PY, "claude/scripts/repo_copies.py", "--skip-reason"], cwd=ROOT,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True)
+    except OSError:
+        return None
+    return proc.stdout.strip() or None
+
+
 def steps():
     return [
         ("claude lint", [PY, "claude/scripts/lint_harness.py"], None),
         ("claude hook tests", [PY, "-m", "unittest", "discover", "-s", "claude/hooks/tests"], None),
         ("claude skill tests", [PY, "-m", "unittest", "discover", "-s", "claude/scripts/tests"], None),
+        ("repo copies", [PY, "claude/scripts/repo_copies.py"], repo_copies_skip_reason()),
         ("codex validate", [PY, "codex/scripts/validate.py"], validate_skip_reason()),
         ("codex hook tests", [PY, "-m", "unittest", "discover", "-s", "codex/hooks/tests"], None),
     ]

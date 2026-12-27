@@ -2,9 +2,9 @@
 
 The Python `tradingenginecs` engine and the self-contained Rust mm/hedger
 bot that trade on the CryptoStruct adapters today. They are slated for
-replacement by `engine-middleware`, whose CryptoStruct venue module the
-skill's main file describes — keep changes here proportionate: fix
-correctness and risk gaps, don't micro-optimize latency in code built
+replacement by `engine-middleware`, whose CryptoStruct venue module its
+`docs/venues/CRYPTOSTRUCT.md` describes — keep changes here proportionate:
+fix correctness and risk gaps, don't micro-optimize latency in code built
 around a poll-driven gateway. These facts are a snapshot of the code, not a
 spec; where the source disagrees — a callback name, a default, a gap since
 closed — the source wins: say so, and propose the fix with `/learn`.

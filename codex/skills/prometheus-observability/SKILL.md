@@ -1,6 +1,6 @@
 ---
 name: prometheus-observability
-description: Prometheus and Grafana practice for the desk's monitors and services. Metric design (base units, counter versus gauge, explicit histogram buckets, bounded labels, last-event timestamps), recording-rule naming and rate windows, symptom-based alert rules with for durations, runbooks and promtool unit tests, scrape and relabel configuration, exporters that never block a scrape, Grafana dashboards as generated code with stable uids and recording-rule queries, the trading metrics worth standardising (round-trip latency, fill ratio, quote uptime, staleness, risk utilisation, connectivity state), and the house rule that engine-middleware generates its dashboards, rules and promtool scenarios from the metrics registry. Use when adding metrics to a service, writing or reviewing rules, dashboards, exporters or scrape config, or debugging a monitor.
+description: Prometheus and Grafana practice for the desk's monitors and services. Metric design (base units, counter versus gauge, explicit histogram buckets, bounded labels, last-event timestamps), recording-rule naming and rate windows, symptom-based alert rules with for durations, runbooks and promtool unit tests, scrape and relabel configuration, exporters that never block a scrape, Grafana dashboards as generated code with stable uids and recording-rule queries, the trading metrics worth standardising (round-trip latency, fill ratio, quote uptime, staleness, risk utilisation, connectivity state), and the house rule that a dashboard or rule generated from engine-middleware's metrics registry is regenerated, never hand-edited. Use when adding metrics to a service, writing or reviewing rules, dashboards, exporters or scrape config, or debugging a monitor.
 ---
 
 # Prometheus observability
@@ -15,12 +15,32 @@ test-file schema, client snippets and the primary references are in
   a dependency-free `metric_spec` module as the single source of truth and
   codegen from it; a metric is added in the spec, never ad hoc in the
   exporter. They deploy as systemd units.
-- `engine-middleware` keeps metrics in its `pgd-metrics` crate and
-  **generates** the committed Grafana dashboards, alert rules and promtool
-  scenarios from the registry (`just metrics-codegen`), then diffs them in
-  tests. Never hand-edit a generated dashboard or rule there; change the
-  registry or the codegen and regenerate. Its `just lint` needs promtool,
-  which on this machine lives in `~/.cache/claude-scratch/bin`.
+- `engine-middleware` keeps metrics in its `pgd-metrics` crate, declared in
+  one registry and served by its exporter. What else it ships depends on the
+  checkout at hand, such as the release a strategy repo pins: where its
+  justfile has `metrics-codegen`, it **generates** the committed Grafana
+  dashboards, alert rules and promtool scenarios from the registry and diffs
+  them in tests, so never hand-edit one; change the registry or the codegen
+  and regenerate; there its `just lint` needs promtool, which `just setup`
+  installs at the pinned version (`scripts/checks/install-promtool.sh`, into
+  `~/.cargo/bin`). Where it has none, the workspace ships the registry and its
+  contract test and no dashboards or rules: those live in the strategy and
+  monitor repos. On this machine promtool lives in
+  `~/.cache/claude-scratch/bin`.
+- A strategy on engine-middleware gets its own series as handles from
+  `custom_gauge`, `custom_counter` (an `i64` value) or `custom_histogram`,
+  exported with the `pgd_custom_` prefix. engine-middleware's `alert!` and
+  `page!` macros key their dedupe window on the call site, so each alert
+  condition needs its own line. The engine's own series are the
+  middleware's, never redefined in a strategy repo.
+- strategy-mm-maker's node publishes its `pgd_custom_*` series from
+  `crates/strategy/src/observe/`; its own dashboard (`deploy/grafana/mm.json`,
+  uid `mm`), scrape config and provisioning live under `deploy/`, and
+  `just dashboard` brings them up. Its `monitor/` is a Rust workspace of its
+  own: a read-only process that serves the desk's web pages and pages when
+  an account's order entry is down. It exports no series. Its Python is the
+  ops process (`monitor/ops/`), the pager (`monitor/telecaller/`) and two
+  helper scripts under `monitor/scripts/`.
 - Rules and dashboards are code: in git, linted, unit-tested, reviewed.
 
 ## Metrics
@@ -102,8 +122,8 @@ test-file schema, client snippets and the primary references are in
 
 - Dashboards as JSON in git with stable `uid`, `title` and datasource uid,
   provisioned from `provisioning/dashboards` and `provisioning/datasources`,
-  produced by one generator (the middleware's codegen, grafanalib or
-  Grafonnet) and never hand-edited afterwards.
+  produced by one generator (a middleware release's codegen, grafanalib
+  or Grafonnet) and never hand-edited afterwards.
 - Panels query recording rules, use `$__rate_interval`, carry a unit, a
   legend from labels, thresholds on stat panels, a state timeline for
   connectivity, a folder per desk, a default range of one to six hours and a
@@ -145,5 +165,5 @@ self-health on every exporter.
 6. A counter never initialised, so its first increment is invisible.
 7. A dead exporter still serving old values inside the staleness window.
 8. A collector blocking on REST until the scrape times out.
-9. A generated dashboard or rule hand-edited in engine-middleware.
+9. A generated dashboard or rule hand-edited instead of regenerated.
 10. A PnL alert without hysteresis, or an alert that acts on positions.

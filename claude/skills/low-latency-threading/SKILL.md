@@ -15,8 +15,8 @@ contract is `systems-benchmarking`. Rust conventions are in
 
 Kernel statements here were read from the kernel tree at v6.8, v6.12, v6.18,
 v7.0 and mainline in November 2026; the desk's runtime from
-`engine-middleware` main at `b2bc835` (2026-11-27). Where a number is the
-desk's own measurement it says so, with the host.
+`engine-middleware` `4.0.0` and `strategy-mm-maker` `1.4.0`. Where a number
+is the desk's own measurement it says so, with the host.
 
 ## The duty cycle
 
@@ -163,34 +163,52 @@ decision.
 
 ## The desk's runtime
 
-`pgd-runtime` holds the pieces: `Agent::do_work`, `drive`, `IdleStrategy`
-(`BusySpin` or `Backoff(BackoffIdle)`), `spawn_pinned` with its pin
-handshake, `spawn_unpinned` (permitted less reserved less isolated, read
-back), `process_cores` and `isolated_cores`.
+`engine-middleware`'s `pgd-runtime` holds the pieces
+(`crates/runtime/src/agent.rs` and `thread.rs`): `Agent::do_work`, `drive`,
+`IdleStrategy` (`BusySpin` or `Backoff(BackoffIdle)`), `spawn_pinned` with
+its pin handshake, `spawn_unpinned` (permitted less reserved less isolated,
+read back), `process_cores` and `isolated_cores`. Its
+`docs/ARCHITECTURE.md`, under the threads, describes them as built.
 
 - `engine.profile: shared` runs every thread unpinned on a backoff.
   `!dedicated { engine, connectivity }` pins the engine alone on `engine`,
   busy-spinning, and each connectivity thread on the core its source names.
   A core named once is that thread's and it spins; a core named more than
-  once is time-shared and every thread on it backs off.
+  once is time-shared and every thread on it backs off (`duty_seat` in
+  `crates/node/src/launcher.rs`).
 - The default ladder, the unpinned engine thread's under `shared`, is 10
-  spins, 20 yields, parks from 1 µs to 1 ms. A duty's ladder is 10 spins,
-  no yields, parks from 1 µs to 50 µs, because that park is what an
-  outbound order waits through. Only the unpinned thread keeps a yield
-  rung.
+  spins, 20 yields, parks from 1 µs to 1 ms. A duty's ladder
+  (`duty_backoff`) is 10 spins, no yields, parks from 1 µs to 50 µs,
+  because that park is what an outbound order waits through. Only the
+  unpinned engine thread keeps a yield rung.
 - Recorded on 4 vCPU cloud VMs (`docs/BENCHMARKS.md`, "A cancel reaching a
   quiet duty"): a cancel reaches a spinning duty in 0.15 µs at the median;
-  a duty on the backoff in 54 µs (p99 108 µs); the same with 1 ns timer
-  slack in 30 µs (p99 59 µs). Beside one spinning thread it takes about
+  a duty on the backoff in 54 µs (p99 108 µs), the same with 1 ns timer
+  slack in 30 µs (p99 59 µs), and beside two duties idling on the same
+  core in 55 µs (p99 114 µs). Beside one spinning thread it takes about
   1.1 ms on a ladder with a yield rung, and on the duty's own ladder, on a
   second VM, 64 µs at the median with 3.1 ms at p99.
   The node sets no slack, locks no memory and sets no socket busy-poll
-  option today.
+  option.
 - Each source has its own thread; a composite runner over several agents
   does not exist, and `Engine::run` consumes the engine.
-- Pinning is Linux-only and refuses elsewhere. `just pinned-tests` and
-  `just quiet-hop` run the pinned targets on a Linux host with four cores
-  or more.
+- Pinning is Linux-only and refuses elsewhere. Each pinned test returns
+  early on a host that permits it too few cores (three for most, four for
+  the shared-core duty test), and a plain test run reports that as `ok`;
+  `just pinned-tests` refuses a host that permits fewer than four instead
+  of passing on those returns. `just quiet-hop` is Linux-only.
+
+`strategy-mm-maker`'s node spawns no thread and nothing in it is async: its
+`MmStrategy` callbacks run on the engine thread, inside the engine's turn,
+which under `!dedicated` busy-spins alone on its core. Whatever a callback
+does delays every other event, so nothing in one blocks, sleeps, waits on
+another thread or reads a clock (its `.claude/rules/rust.md` and `CLAUDE.md`
+hold the rules). Its node documents place the threads through
+`engine.profile` and each source's `core`; `examples/deploy/node.yaml` is a
+worked four-core `!dedicated` case whose comments carry the trade each
+choice makes. A document that names a core is a request to the host:
+strategy-deployment's launcher refuses it until the kernel isolates those
+cores.
 
 ## Proving it
 

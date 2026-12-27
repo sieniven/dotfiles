@@ -32,6 +32,8 @@ conventional commits format.
 - **test**: Test-related changes
 - **chore**: Build process or auxiliary tool changes
 
+A breaking change marks the type with `!` after the scope: `refactor(engine)!:`.
+
 ## Subject Line
 
 - **Format**: `<type>(<scope>): <subject>`
@@ -71,4 +73,6 @@ git commit -m "feat(auth): add 2FA support"
 
 # Commit rules
 - Never do a git amend. Always create a new commit.
-- Always append inside the commit - 🤖 Generated with [Codex](https://openai.com/codex/)
+- Where the repo's AGENTS.md, CLAUDE.md or CONTRIBUTING sets its own commit types, scopes or title style, that rule wins over the lists above.
+- In strategy-deployment the types add **config** (a value in a node document or its `quote-wide.json`) and **revert**; the scope names the strategy short (`mena` for strategy-mm-mena, `bitget` for strategy-mm-bitget, `hedge-unwind`) or the area (`service`, `store`, `claude`), omitted when the change spans the repository; a `!` marks a change an operator must act on before the next launch; a change to a host's document says which host it reaches; `run/` and `logs/` are never staged.
+- Where the repo's AGENTS.md, CLAUDE.md or CONTRIBUTING states how a commit is authored or what trailer it carries, that rule wins and no "Generated with" line is added. Otherwise append inside the commit - 🤖 Generated with [Codex](https://openai.com/codex/)

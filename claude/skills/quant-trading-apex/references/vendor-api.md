@@ -5,12 +5,15 @@ vendor rather than against memory. Page citations: TA = TradeAPI (English)
 v1.08, MD = MdUserAPI (English) v1.02, DG = Trading API Development Guide
 v1.4, CF = Conformance Test Document v1.15, NW = Connecting into APEX
 (Network), CB = Connectivity to APEX (Combined); the PDFs live under
-`~/dev/apex/connectivity/`, and the PerpetualContracts set is the one that
-matches the vendored SDK 1.3.1. `Trading` 1.2.6, `SpreadTrading` 1.3.0 and
-`PerpertualContracts` 1.3.1 are three releases of one API, each a strict
-superset of the one before; 1.3.1 alone has `AF_Modify`. UNCONFIRMED marks a
-fact the extraction left ambiguous. Where a fact here contradicts the
-middleware's venue document, the table at the end records both readings.
+engine-middleware's `manuals/apex/` (and `~/dev/apex/connectivity/` where
+that directory exists), NW alone is not among engine-middleware's (CB carries
+the same network facts), and the `PerpertualContracts/` set is the one that
+matches the SDK 1.3.1 vendored in engine-middleware's `lib/apex`. `Trading`
+1.2.6, `SpreadTrading` 1.3.0 and `PerpertualContracts` 1.3.1 are three
+releases of one API, each a strict superset of the one before; 1.3.1 alone
+has `AF_Modify`. UNCONFIRMED marks a fact the extraction left ambiguous.
+Where a fact here contradicts the middleware's venue document, the table at
+the end records both readings.
 
 ## Library and session model
 
@@ -428,6 +431,6 @@ return codes are not ErrorIDs.
 | Depth record | five levels confirmed, plus settlement, open/high/low/close and implied fields (MD p.21-22); full record per change | `Reference`, `MarketStats`, `Clear`, ten levels |
 | Absent values | DBL_MAX (DG p.9) | `f64::MAX`, NaN for unset limits |
 | Price errors | 49/50 limits, 125/126 bands (TA p.146, p.149) | both `InvalidPrice` |
-| Login refusals | 3, 45, 60, 62, 64, 65, 100, 106, plus 59 and 107 (TA p.35, p.147-148) | 60 named; any refusal is `Fatal` on order entry |
-| Second login | 106 "duplicated session" (TA p.35) vs force-disconnect of the first (DG p.4) | not described |
-| Positions | two queries, member and client level (TA p.129-130); no sign convention | one member-level ask; `NET` sign unverified |
+| Login refusals | 3, 45, 60, 62, 64, 65, 100, 106, plus 59 and 107 (TA p.35, p.147-148) | 60 named; 45 deferred and retried from 1 s doubling to 15 s; any other refusal is `Fatal` on order entry, and a deferral with backoff on the feed |
+| Second login | 106 "duplicated session" (TA p.35) vs force-disconnect of the first (DG p.4) | refused with 106, "duplicated session" |
+| Positions | two queries, member and client level (TA p.129-130); no sign convention | one member-level ask; a `NET` row read with the venue's sign as it stands, which the seat has only ever answered flat |

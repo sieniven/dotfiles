@@ -1,9 +1,8 @@
 # Evidence sources
 
 Where each kind of evidence about a node lives, how to read it, and what
-reading it costs a node that is trading. Stamped at engine-middleware
-`62003990` (2.2.2). The model and the triage order are in
-[../SKILL.md](../SKILL.md).
+reading it costs a node that is trading. The model and the triage order
+are in [../SKILL.md](../SKILL.md).
 
 ## Contents
 
@@ -21,12 +20,12 @@ reading it costs a node that is trading. Stamped at engine-middleware
 Every node writes `tracing` lines to stderr and nowhere else; the
 deployment decides where stderr goes. A strategy repo's `just run`
 copies it to `logs/<document>-<UTC start>.log`; a container deployment
-has it in the container's log; a unit has it in the journal. A node run
-from `strategy-deployment` is a systemd service named for its strategy:
-`journalctl --unit=<strategy> --output=cat --no-pager` copies its log, and
-each run opens with the launcher's summary (document and binary sha256,
-profile, mask, `dry_run`); see the `strategy-deployment` skill. Ask where,
-for the node in question, before assuming.
+has it in the container's log; a systemd unit has it in the journal,
+where `journalctl --unit=<unit> --output=cat --no-pager` copies it. A
+deployment repository's launcher may open each run with a summary of its
+own (the document and binary it started); that line is the launcher's,
+not the node's. A node run from `strategy-deployment` is a service named
+for its strategy; see the `strategy-deployment` skill. Ask where, for the node in question, before assuming.
 
 Every line has a target, `pgd::<crate>::<component>`:
 
@@ -39,7 +38,7 @@ Every line has a target, `pgd::<crate>::<component>`:
 | `pgd::engine::book` | gaps; applies, tops and recovery at debug |
 | `pgd::engine::store` | what a boot restored and refused |
 | `pgd::engine::metrics` | series that did not resolve and so are absent |
-| `pgd::connectivity::<venue>` | one per venue: `cryptostruct`, `apex`, `databento`, `mock` |
+| `pgd::connectivity::<venue>` | one per venue: `cryptostruct`, `okxrelay`, `apex`, `databento`, `mock` |
 | `pgd::connectivity::recovery` | the recover handshake between a venue and the engine |
 | `pgd::node::boot` | config load, build, launch, and every exit line |
 | `pgd::node::sidecar` | control server, exporter and alert sink starting |
@@ -49,7 +48,7 @@ Every line has a target, `pgd::<crate>::<component>`:
 | `pgd::metrics::exporter` | the exporter, and the scrape of a stopped node |
 | `pgd::alert::alerts` | every alert as raised, with `alert.key` and `alert.severity` |
 | `pgd::alert::delivery` | delivery retries and drops |
-| `pgd::recorder::*`, `pgd::monitor::*` | the recorder and monitor nodes |
+| `pgd::backtest::*` | a backtest run (`docs/BACKTEST.md`): its driver, lake reads and replay; never in a live node's log |
 | `strategy` | the strategy's own lines; their meaning is the strategy's |
 
 Levels are a contract: `debug` is one line per decision, `trace` one line
@@ -99,20 +98,24 @@ label the exporter adds. `exchange` labels series about an instrument;
 | --- | --- |
 | is it up, did it stop cleanly | `pgd_up`, `pgd_heartbeat_timestamp_seconds`, `pgd_node_state`, `pgd_node_stops_total` |
 | is the venue connected | `pgd_session_state`, `pgd_reconnects_total` |
-| is it refused, and by whom | `pgd_order_rejects_total` by reason, `pgd_risk_gate_decisions_total` by gate, `pgd_venue_refusals_total` by reason |
+| is it refused, and by whom | `pgd_order_rejects_total` by reason, `pgd_orders_refused_total` by reason (a down path or feed), `pgd_risk_gate_decisions_total` by gate, `pgd_venue_refusals_total` by reason |
 | is the kill switch on | `pgd_risk_kill_switch` |
-| does it agree with the venue | `pgd_account_drift_lots`, `pgd_account_drift_alerts_total`, `pgd_wallet_residual_units`, `pgd_account_statements_skipped_total` |
+| does it agree with the venue | `pgd_account_drift_lots`, `pgd_account_drift_alerts_total`, `pgd_wallet_residual_units`, `pgd_account_statements_skipped_total`, `pgd_wallet_statements_skipped_total` |
 | what is open | `pgd_open_orders`, `pgd_position_lots` |
 | are the books good | `pgd_book_gaps_total`, `pgd_md_books_unheard`, `pgd_md_unstamped_total` |
 | is it slow, and where | `pgd_receive_latency_seconds`, `pgd_send_latency_seconds`, `pgd_tick_to_trade_seconds`, `pgd_venue_round_trip_seconds`, `pgd_callback_latency_seconds`, `pgd_socket_wait_seconds`, `pgd_ring_depth` |
 | is alerting working | `pgd_alerts_total` by outcome |
 
 Series names move with the registry. Confirm one before quoting it, in
-the generated `etc/grafana/dashboards/node.json` of the checkout at the
-node's version or in the node's own `/metrics`.
+`crates/metrics/src/registry.rs` of the checkout at the node's version or
+in the node's own `/metrics`. STRATEGY.md "What to watch" says how to read
+the ones an operator reaches for first. The workspace ships no dashboards
+and no alert rules: a rule that fired is the operator's own, and its
+expression says which series it read.
 
-The fleet rules and what each means in the log are in
-[signatures-node.md](signatures-node.md) under "Alert rule to log map".
+The series an alert is usually built on, and what each means in the log,
+are in [signatures-node.md](signatures-node.md) under "Series to log
+map".
 
 ## The control plane
 
@@ -186,6 +189,7 @@ When evidence is missing, ask for it exactly, read-only:
 - the supervisor's record of the exit: status, signal, time
 - the kernel log around the time, for an out-of-memory kill
 - `node.status` and `orders.summary` as they are now
-- the dashboards' series for the window, or the raw `/metrics`
+- the series for the window from whoever scrapes the node, or the raw
+  `/metrics`
 - the venue's own open orders and fills for the account and window
 - the document as deployed, and the image or commit deployed

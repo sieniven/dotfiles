@@ -11,9 +11,11 @@ agents that review Rust from a diff read this file explicitly. The baseline is
 the official Rust Style Guide, the Rust API Guidelines and Google's Rust style
 guide (links at the end): this file holds what they leave open, the few places
 it deviates, and what a low-latency trading codebase adds. Where it is silent,
-write idiomatic Rust and match the surrounding crate. In a fork (reth, op-reth,
-xlayer-reth) the upstream crate's conventions win where they differ. Latency
-budgets and domain rules live in the `quant-trading` skill.
+write idiomatic Rust and match the surrounding crate. A repository's own
+`CLAUDE.md` and `.claude/rules/` win wherever they differ from this file,
+except the machine's test-runner rule in the global CLAUDE.md. In a fork (reth,
+op-reth, xlayer-reth) the upstream crate's conventions win where they differ.
+Latency budgets and domain rules live in the `quant-trading` skill.
 
 Three scopes recur below. **Library code** is anything another crate or repo
 depends on, forks included: the API-design rules bind. **Application code**
@@ -78,6 +80,9 @@ else is cold and stays simple.
   `collect()`, `clone()` of an owned collection, `Box<dyn Trait>` dispatch,
   `Vec` growth. Borrow, reuse a buffer, or preallocate with capacity, and
   prove the gain the way `systems-benchmarking` prescribes.
+- State an event touches is laid out for the one thread that owns it: a dense
+  index over a keyed map, the fields a pass reads kept together, no growth on
+  the per-event path (`cpu-cache-and-memory-layout`).
 - Off the hot path, don't pre-optimise. Know why the borrow checker
   complained before cloning; a `clone()` that keeps cold code simple is then
   the right answer.
@@ -100,7 +105,8 @@ else is cold and stays simple.
   position or exchange reply hides the failure.
 - `thiserror` for library error types, `anyhow` at the binary boundary. Add
   context where an error crosses a layer:
-  `.with_context(|| format!("cancel {order_id} on {venue}"))?`.
+  `.with_context(|| format!("cancel {order_id} on {venue}"))?`. Log an
+  `anyhow::Error` as `{err:#}`, which prints the whole context chain.
 - `assert!` and `debug_assert!` carry a message saying why the invariant
   holds or what broke, with the value: `assert!(qty > 0, "fill qty must be
   positive, got {qty}")`, not a restatement of the condition.
@@ -221,8 +227,9 @@ else is cold and stays simple.
 - Inline format args (`format!("{err}")`, clippy `uninlined_format_args`),
   and `format!`/`write!` over `+` to join more than two strings.
 - Leave touched crates clippy-clean under the repo's own lint config
-  (`cargo clippy -p <crate> --all-targets`): fix the lint or `#[allow]` it on
-  the item with a reason, never a wider allow (the edit guard asks).
+  (`cargo clippy -p <crate> --all-targets`): fix the lint by hand, never with
+  `cargo clippy --fix`, or `#[allow]` it on the item with a reason, never a
+  wider allow (the edit guard asks).
 - Keep combinator chains readable: bind a long chain to a named variable
   before the `for`, write a `for` loop when the chain mutates outside state or
   counts errors, `for_each` almost never; `any`/`all`/`find` over a
@@ -238,6 +245,11 @@ else is cold and stays simple.
   test reads no wall clock.
 - Cover the error and rejection branches, not only the happy path; an
   assertion message says what was expected, with the value.
+- A refactor keeps the golden files green untouched; a change meant to alter
+  behaviour re-blesses them in the same commit.
+- Accessors a unit test alone needs sit under `#[cfg(test)]`; production code
+  that needs the value adds its own method rather than lifting the attribute.
+  Before adding a method, grep the impl for the name.
 
 ## References
 

@@ -7,6 +7,8 @@ import glob
 import importlib.util
 import io
 import os
+import shutil
+import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -32,7 +34,7 @@ def run(module, argv):
 class SignatureTables(unittest.TestCase):
     def setUp(self):
         self.triage = load("engine-middleware-debugging", "node_triage")
-        self.rows, self.stamps = self.triage.load_signatures()
+        self.rows, self.unparsed = self.triage.load_signatures()
 
     def test_rows_load_from_every_area(self):
         prefixes = {r["id"].split("-")[0] for r in self.rows}
@@ -48,7 +50,7 @@ class SignatureTables(unittest.TestCase):
             for key in ("level", "target", "match", "class", "means", "usual cause", "next check", "at"):
                 self.assertTrue(row.get(key), "%s lacks %s" % (row["id"], key))
             self.assertIn(row["class"], ("fault", "degraded", "benign", "edge"), row["id"])
-            self.assertIn(row["level"], ("info", "warn", "error"), row["id"])
+            self.assertIn(row["level"], ("debug", "info", "warn", "error"), row["id"])
             self.assertTrue(row["target"].startswith("pgd::"), row["id"])
             self.assertRegex(row["at"], r"^crates/[\w/.-]+\.rs:\d+$", row["id"])
 
@@ -59,8 +61,48 @@ class SignatureTables(unittest.TestCase):
             loaded = sum(1 for r in self.rows if r["file"] == os.path.basename(path))
             self.assertEqual(written, loaded, path)
 
-    def test_one_stamp_across_the_tables(self):
-        self.assertEqual(len(self.stamps), 1, self.stamps)
+    def test_every_table_row_parses(self):
+        self.assertEqual(self.unparsed, [])
+
+    def test_one_version_stamp_in_skill_md(self):
+        stamp, line = self.triage.load_stamp()
+        self.assertRegex(stamp or "", r"^\d+\.\d+\.\d+")
+        with open(self.triage.SKILL, encoding="utf-8") as fh:
+            self.assertEqual(len(self.triage.STAMP.findall(fh.read())), 1)
+
+
+class Check(unittest.TestCase):
+    """`check` against a stand-in checkout: no call sites, so every row drifts too."""
+
+    def setUp(self):
+        self.triage = load("engine-middleware-debugging", "node_triage")
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        os.makedirs(os.path.join(self.tmp, "crates"))
+        self.stamp, _ = self.triage.load_stamp()
+
+    def checkout(self, version):
+        with open(os.path.join(self.tmp, "Cargo.toml"), "w") as fh:
+            fh.write('[workspace.package]\nversion = "%s"\n' % version)
+
+    def test_version_mismatch_fails(self):
+        self.checkout("0.0.1")
+        code, text = run(self.triage, ["check", "--repo", self.tmp])
+        self.assertEqual(code, 1)
+        self.assertIn("VERSION: SKILL.md:", text)
+        self.assertIn("is 0.0.1", text)
+
+    def test_unparseable_row_fails(self):
+        self.checkout(self.stamp)
+        refs = os.path.join(self.tmp, "references")
+        shutil.copytree(self.triage.REFS, refs)
+        with open(os.path.join(refs, "signatures-engine.md"), "a", encoding="utf-8") as fh:
+            fh.write("\n| id | level | match |\n| --- | --- | --- |\n| eng-broken | warn | a | stray |\n")
+        self.triage.REFS = refs
+        code, text = run(self.triage, ["check", "--repo", self.tmp])
+        self.assertEqual(code, 1)
+        self.assertIn("UNPARSED signatures-engine.md:", text)
+        self.assertNotIn("VERSION:", text)
 
 
 class Triage(unittest.TestCase):
@@ -78,7 +120,7 @@ class Triage(unittest.TestCase):
         self.assertIn("stopped: cause=connectivity_down source=Mock resumes=false", text)
         self.assertIn("[fault] rests-with-open-orders", text)
         self.assertIn("mock-venue", text)
-        self.assertNotIn("VERSION:", text)
+        self.assertIn("VERSION: the signature tables are true of engine-middleware", text)
 
     def test_killed_run_has_no_exit_sequence_and_tool_run_is_not_a_crash(self):
         text = self.out("killed-no-exit")
@@ -96,6 +138,18 @@ class Triage(unittest.TestCase):
         self.assertIn("[fault] node-launch-failed", text)
         self.assertIn("mock-venue", text)
         self.assertIn("exit 1: launch failed", text)
+
+    def test_engine_failed_is_an_exit_line(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        log = os.path.join(tmp, "node.log")
+        with open(log, "w") as fh:
+            fh.write('2026-12-07T00:09:36.409496Z  INFO pgd::node::boot: starting engine binary="pgd-node" version="4.0.0" middleware="4.0.0-0123456789ab"\n')
+            fh.write("2026-12-07T00:09:37.000000Z ERROR pgd::node::boot: engine failed error=boom\n")
+        code, text = run(self.triage, ["triage", log])
+        self.assertEqual(code, 0)
+        self.assertIn("exit 1: engine failed", text)
+        self.assertNotIn("no-exit-sequence", text)
 
     def test_benign_runs_raise_no_fault(self):
         for case in ("clean-run", "blip-benign", "rejects-silent"):

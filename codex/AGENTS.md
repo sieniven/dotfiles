@@ -136,7 +136,7 @@ trading work, plus `quant-trading-research` for alpha or signal research,
 implementing, backtesting or promoting a strategy. Add the venue skill when
 the work names that venue: `quant-trading-crypto-struct` for the CryptoStruct
 adapters and the engine, strategy and monitor repos that trade on them today,
-`quant-trading-apex` or `quant-trading-tt` for those venues:
+`quant-trading-apex` for APEX:
 
 - `quant-trading` — quant trading domain expertise: market making, engine
   design, execution, market data, risk.
@@ -150,15 +150,12 @@ adapters and the engine, strategy and monitor repos that trade on them today,
 - `quant-trading-validation` — QD practice: fidelity ladder and optimism
   audit, parity against live, walk-forward and parameter robustness, TCA
   and markouts, promotion gates and kill criteria.
-- `quant-trading-crypto-struct` — the CryptoStruct adapters and
-  engine-middleware's venue module for them, and the legacy Python stack
-  and Rust bot that trade on them today.
+- `quant-trading-crypto-struct` — the CryptoStruct adapters, the vendor's
+  side, and the legacy Python stack and Rust bot that trade on them today;
+  engine-middleware's module is its `docs/venues/CRYPTOSTRUCT.md`.
 - `quant-trading-apex` — the APEX venue: the vendor SDK and documents, the
-  engine-middleware `apex` module, UAT tiers and live-safety rules, open
-  questions.
-- `quant-trading-tt` — the TradingTechnologies venue: TT FIX and REST facts,
-  the engine-middleware `tt` module, proven offline only, and what its live
-  path still needs.
+  venue's own answers and UAT behaviour; engine-middleware's module is its
+  `docs/venues/APEX.md`.
 - Outside trading, the skill that names the work, each read explicitly by a role
   of the same domain: `embedded-storage`, `sql-databases`, `evm-contracts`,
   `solana-programs`, `onchain-execution`, `venue-protocols`, `market-data-pipelines`,
@@ -178,10 +175,14 @@ adapters and the engine, strategy and monitor repos that trade on them today,
   triage); where it and AWS's `aws-cloudformation` skill differ, `cloudformation`
   and the repo win. The `infrastructure-implementer` role reads both and never
   applies a change.
-- For the host under a pinned node: `linux-cpu-isolation` (boot parameters,
-  interrupts, bootloaders, host scripts) and `os-jitter-diagnosis` (proving a
-  core quiet, attributing a stall). The `host-isolation-implementer` role reads
-  both and never changes a host.
+- For a pinned, latency-critical runtime and the host under it:
+  `low-latency-threading` (duty cycles, idle ladders, placement and pinning),
+  `cpu-cache-and-memory-layout` (false sharing, padding, layout, TLB and NUMA),
+  `low-latency-network-io` (the socket read path, busy polling, the NIC),
+  `linux-cpu-isolation` (boot parameters, interrupts, bootloaders, host
+  scripts) and `os-jitter-diagnosis` (proving a core quiet, attributing a
+  stall). The `low-latency-runtime-developer` role reads the first two and
+  the `host-isolation-implementer` role the last two; neither changes a host.
 - To deploy or operate an `engine-middleware` node: `strategy-deployment`. The
   `strategy-deployment-implementer` role reads it, prepares the deployment and
   never starts or stops a node.
@@ -221,8 +222,8 @@ not claims of equivalence to Claude models:
 
 Custom roles in `~/.codex/agents/*.toml` pin their model and effort. Honor those
 pins; do not substitute an inherited model. The main session uses
-`gpt-6.1-sol` with xhigh effort. Claude's Fable/advisor setting is not a Codex
-model and is not copied verbatim.
+`gpt-6.1-sol` with xhigh effort. Claude's Fable setting is not a Codex model
+and is not copied verbatim.
 
 ## Machine-local and repository context
 
