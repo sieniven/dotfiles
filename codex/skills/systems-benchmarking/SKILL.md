@@ -70,6 +70,27 @@ main checkout; the bash guard denies it. Use the named-bench runner instead:
 - One gate at a time: no other cargo build while a bench runs, and no profiler
   attached to a run whose numbers you report.
 
+## The desk's bench recipes
+
+Where the runner above does not apply, the repos' own recipes run benches.
+
+- engine-middleware: `just bench [<criterion filter>] [-- <criterion flags>]`
+  runs `cargo bench --workspace --all-features`; `--all-features` matters
+  because the percentile target's transport is the APEX stand-in.
+  `just bench-check` compiles every bench without running it, CI's guard
+  against rot. `just bench-gate` compares the last `just bench` run's
+  medians and p99s with `crates/tests/baselines/<arch>-<os>.json` (+25 %),
+  reading only results newer than that run's marker. `just bench-baseline`
+  re-records the baseline and is never a side effect of another task.
+  `docs/BENCHMARKS.md` holds the recorded numbers with their machine, and
+  `crates/tests/baselines/budget.json` the design budgets.
+- strategy-mm-maker: the one bench is `crates/strategy/benches/turn.rs`, a
+  turn of the node timed through a real engine under `pgd-tests`' test
+  clock; a new bench goes beside it. `just bench` runs it, `just bench-check`
+  compiles every bench. There is no wall-clock gate and no committed
+  baseline; the engine's own budgets and numbers are the pinned
+  middleware's `docs/BENCHMARKS.md`.
+
 ## Microbenchmark rules
 
 - `black_box` on every input and every output; a result that looks too fast
@@ -115,6 +136,10 @@ main checkout; the bash guard denies it. Use the named-bench runner instead:
   machine-local `ssh-hosts` skill), pinned and `perf` runs go there, reported
   as that box's numbers. Record kernel, CPU model, microcode, governor, compiler and
   commit with every result. A result without its environment is not a result.
+- What each of these settings does and costs is in `linux-cpu-isolation`;
+  proving a bench core was quiet during the run is `os-jitter-diagnosis`;
+  placement and idle strategies of the threads under test are
+  `low-latency-threading`.
 
 ## Variance and statistics
 

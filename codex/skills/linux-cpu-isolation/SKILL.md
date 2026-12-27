@@ -63,8 +63,8 @@ What a core's thread does decides what pays.
 The kernel's own guidance for a tickless core is one task and no kernel
 calls. Applying one list to every isolated core is the simple default and a
 defensible one; splitting the lists is a host change that is proposed with
-a measurement (`os-jitter-diagnosis`, the quiet-hop bench) and decided by
-the user, never made on reading alone.
+a measurement (`os-jitter-diagnosis`, engine-middleware's `just quiet-hop`)
+and decided by the user, never made on reading alone.
 
 ## Choosing the cores
 
@@ -118,7 +118,8 @@ the user, never made on reading alone.
   is where it is allowed to.
 - Putting a NIC queue's interrupt on the core of the thread that reads it
   is a real design, at odds with moving every interrupt away. It is chosen
-  on purpose in `low-latency-network-io`, never by accident.
+  on purpose, with a measurement, in `low-latency-network-io`, never by
+  leaving one interrupt behind.
 
 ## What still runs there
 
@@ -158,7 +159,40 @@ that does it keeps these rules, and a review holds it to them:
 - **Read back after the reboot**, before anything starts: the sysfs lists
   against the request, every interrupt's effective mask, what last ran on
   the cores.
-- **Never reboot a host that runs a node.**
+- **Tests that cannot write.** A test drives the script only in the
+  shapes that cannot write (status, check, dry run, a run it refuses),
+  behind a check that rejects any other argument list.
+- **Never reboot a host that runs a node, and never move a thread of a
+  running one.**
+
+## The desk's host script
+
+`strategy-deployment`'s `scripts/isolate-cores.sh --cores LIST` keeps
+those rules. Its recipes, and the launcher that gives a node its mask, are
+in `strategy-deployment`. What it does to the kernel:
+
+- One list for every isolated core, spinning or time-shared:
+  `isolcpus=managed_irq,domain,LIST nohz_full=LIST rcu_nocbs=LIST
+  irqaffinity=REST`, where `REST` is every other online core. It reaches
+  the bootloader through a marked drop-in,
+  `/etc/default/grub.d/99-pgd-isolate-cores.cfg`, that appends to
+  `GRUB_CMDLINE_LINUX_DEFAULT`, then `update-grub`; or through
+  `grubby --update-kernel=ALL`.
+- `IRQBALANCE_BANNED_CPULIST=LIST` under a marker line in irqbalance's
+  configuration, with a backup and a restart of irqbalance where it runs,
+  and every interrupt it may move off the cores now; those the kernel
+  refuses are left to `managed_irq` at the next boot.
+- It refuses, before any write: a core that is not online; core 0; a core
+  whose SMT sibling the list leaves out, unless `--share-siblings`; a list
+  that leaves no housekeeping core; an isolation already set in another
+  GRUB file (remove it there, then re-run); its own drop-in or a boot entry
+  already naming other cores (`--undo`, then isolate the full set); an
+  irqbalance configuration already banning other cores (make it
+  `IRQBALANCE_BANNED_CPULIST=LIST`, then re-run); a host with neither
+  `update-grub` nor `grubby`.
+- It does not touch idle and frequency states, sysctls, workqueue masks,
+  the NIC's queues or the clocksource. Each of those is a separate host
+  change, kept to the same rules.
 
 Bootloader specifics (GRUB drop-ins and their order, `update-grub`, grubby
 and BLS entries, systemd-boot) are in `references/bootloaders.md`.

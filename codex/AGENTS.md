@@ -175,10 +175,14 @@ adapters and the engine, strategy and monitor repos that trade on them today,
   triage); where it and AWS's `aws-cloudformation` skill differ, `cloudformation`
   and the repo win. The `infrastructure-implementer` role reads both and never
   applies a change.
-- For the host under a pinned node: `linux-cpu-isolation` (boot parameters,
-  interrupts, bootloaders, host scripts) and `os-jitter-diagnosis` (proving a
-  core quiet, attributing a stall). The `host-isolation-implementer` role reads
-  both and never changes a host.
+- For a pinned, latency-critical runtime and the host under it:
+  `low-latency-threading` (duty cycles, idle ladders, placement and pinning),
+  `cpu-cache-and-memory-layout` (false sharing, padding, layout, TLB and NUMA),
+  `low-latency-network-io` (the socket read path, busy polling, the NIC),
+  `linux-cpu-isolation` (boot parameters, interrupts, bootloaders, host
+  scripts) and `os-jitter-diagnosis` (proving a core quiet, attributing a
+  stall). The `low-latency-runtime-developer` role reads the first two and
+  the `host-isolation-implementer` role the last two; neither changes a host.
 - To deploy or operate an `engine-middleware` node: `strategy-deployment`. The
   `strategy-deployment-implementer` role reads it, prepares the deployment and
   never starts or stops a node.

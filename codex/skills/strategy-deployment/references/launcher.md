@@ -172,6 +172,9 @@ as working directory, `SyslogIdentifier=<s>`.
 | `TimeoutStopSec=90` | a shutdown sends SIGTERM and kills only after 90 s |
 | `LogRateLimitIntervalSec=1s`, `LogRateLimitBurst=1000000` | no line is lost to the journal's default rate limit |
 
+The unit sets no `CPUAffinity=`, no timer slack and no limits: the service
+starts on the housekeeping cores and the launcher sets the mask.
+
 A failed run of the name stays loaded so `just service` can say how it
 ended; the next `run` clears it with `reset-failed`. A service that ended
 well is gone, and `just service` then prints the last journal lines.

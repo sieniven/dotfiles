@@ -5,12 +5,15 @@ vendor rather than against memory. Page citations: TA = TradeAPI (English)
 v1.08, MD = MdUserAPI (English) v1.02, DG = Trading API Development Guide
 v1.4, CF = Conformance Test Document v1.15, NW = Connecting into APEX
 (Network), CB = Connectivity to APEX (Combined); the PDFs live under
-`~/dev/apex/connectivity/`, and the PerpetualContracts set is the one that
-matches the vendored SDK 1.3.1. `Trading` 1.2.6, `SpreadTrading` 1.3.0 and
-`PerpertualContracts` 1.3.1 are three releases of one API, each a strict
-superset of the one before; 1.3.1 alone has `AF_Modify`. UNCONFIRMED marks a
-fact the extraction left ambiguous. Where a fact here contradicts the
-middleware's venue document, the table at the end records both readings.
+engine-middleware's `manuals/apex/` (and `~/dev/apex/connectivity/` where
+that directory exists), NW alone is not among engine-middleware's (CB carries
+the same network facts), and the `PerpertualContracts/` set is the one that
+matches the SDK 1.3.1 vendored in engine-middleware's `lib/apex`. `Trading`
+1.2.6, `SpreadTrading` 1.3.0 and `PerpertualContracts` 1.3.1 are three
+releases of one API, each a strict superset of the one before; 1.3.1 alone
+has `AF_Modify`. UNCONFIRMED marks a fact the extraction left ambiguous.
+Where a fact here contradicts the middleware's venue document, the table at
+the end records both readings.
 
 ## Library and session model
 

@@ -437,6 +437,13 @@
       "read_only": false
     },
     {
+      "name": "low-latency-runtime-developer",
+      "source": "/Users/niven.sie/dev/dotfiles/claude/agents/low-latency-runtime-developer.md",
+      "model": "gpt-6-astra",
+      "effort": "high",
+      "read_only": false
+    },
+    {
       "name": "quant-trading-research-reviewer",
       "source": "/Users/niven.sie/dev/dotfiles/claude/agents/quant-trading-research-reviewer.md",
       "model": "gpt-6-astra",
@@ -1266,6 +1273,7 @@
     "aws-storage",
     "blockchain-unit-test",
     "code-review",
+    "cpu-cache-and-memory-layout",
     "debugging",
     "deep",
     "deep-research",
@@ -1282,6 +1290,8 @@
     "linux-cpu-isolation",
     "live-trading-debugging",
     "log-analysis",
+    "low-latency-network-io",
+    "low-latency-threading",
     "morning",
     "os-jitter-diagnosis",
     "pdf",

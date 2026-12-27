@@ -7,8 +7,9 @@ description: Venue connectivity practice for market data and order entry. FIX se
 
 Protocol practice that holds across venues. The desk's venue-specific facts
 are in `quant-trading-apex` and `quant-trading-crypto-struct`, and the
-middleware modules that use them in engine-middleware's `docs/venues/`;
-read the one the task names. Domain rules (backpressure policy, cancel path,
+middleware modules that use them in engine-middleware's `docs/venues/`,
+each keeping the contract in its `docs/CONNECTIVITY.md`; read the one the
+task names. Domain rules (backpressure policy, cancel path,
 rate budgets, reconnect reconciliation) are in `quant-trading`; Rust conventions in
 `~/.codex/rules/rust.md`. Tag tables, header layouts, per-venue book rules,
 libraries and the primary references are in
