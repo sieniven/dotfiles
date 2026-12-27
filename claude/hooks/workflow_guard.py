@@ -18,9 +18,10 @@ import sys
 # A hook loads its sibling modules by file, and takes its own directory off the
 # import path: nothing dropped beside the hooks, or put earlier on the path,
 # stands in for a module one of them imports.
-_HERE = os.path.dirname(os.path.abspath(__file__))
+# Resolved on both sides: ~/.claude/hooks is a link, and Python puts the real directory on the path.
+_HERE = os.path.dirname(os.path.realpath(__file__))
 if __name__ == "__main__":
-    sys.path[:] = [p for p in sys.path if os.path.abspath(p or os.curdir) != _HERE]
+    sys.path[:] = [p for p in sys.path if os.path.realpath(p or os.curdir) != _HERE]
 import importlib.util  # noqa: E402
 
 for _name in ("_common",):

@@ -327,6 +327,8 @@ class BashGuardTest(unittest.TestCase):
             with open(os.path.join(earlier, name + ".py"), "w") as fh:
                 fh.write("raise SystemExit('planted %s was imported')\n" % name)
         env = dict(os.environ, HOME=self.home, CLAUDE_HOOK_STATE_DIR=STATE, PYTHONPATH=earlier)
+        linked = os.path.join(tempfile.mkdtemp(), "hooks")
+        os.symlink(copy, linked)
         for script, payload in [
             ("bash_guard.py", {"tool_name": "Bash", "tool_input": {"command": "gh pr merge 1"}, "cwd": self.home}),
             ("edit_guard.py", {"tool_name": "Read", "tool_input": {"file_path": os.path.join(self.home, ".env")}, "cwd": self.home}),
@@ -335,14 +337,18 @@ class BashGuardTest(unittest.TestCase):
             ("stop_gate.py", {"session_id": "s", "cwd": self.home, "stop_hook_active": True}),
             ("format_tracker.py", {"tool_name": "Edit", "tool_input": {"file_path": os.path.join(self.home, "a.txt")}, "cwd": self.home}),
         ]:
-            r = subprocess.run([sys.executable, os.path.join(copy, script)], input=json.dumps(payload), capture_output=True, text=True, env=env, timeout=30)
-            self.assertEqual(r.returncode, 0, script + ": " + r.stderr)
-            self.assertNotIn("planted", r.stdout + r.stderr, script)
-            self.assertNotIn("internal error", r.stderr, script)
-        r = subprocess.run([sys.executable, os.path.join(copy, "bash_guard.py")],
-                           input=json.dumps({"tool_name": "Bash", "tool_input": {"command": "gh pr merge 1"}, "cwd": self.home}),
-                           capture_output=True, text=True, env=env, timeout=30)
-        self.assertEqual(json.loads(r.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
+            # By the directory itself, and through a link to it, which is how ~/.claude/hooks reaches a checkout:
+            # Python puts the resolved directory on the path, whatever path the script was named by.
+            for run_from in (copy, linked):
+                r = subprocess.run([sys.executable, os.path.join(run_from, script)], input=json.dumps(payload), capture_output=True, text=True, env=env, timeout=30)
+                self.assertEqual(r.returncode, 0, script + ": " + r.stderr)
+                self.assertNotIn("planted", r.stdout + r.stderr, script)
+                self.assertNotIn("internal error", r.stderr, script)
+        for run_from in (copy, linked):
+            r = subprocess.run([sys.executable, os.path.join(run_from, "bash_guard.py")],
+                               input=json.dumps({"tool_name": "Bash", "tool_input": {"command": "gh pr merge 1"}, "cwd": self.home}),
+                               capture_output=True, text=True, env=env, timeout=30)
+            self.assertEqual(json.loads(r.stdout)["hookSpecificOutput"]["permissionDecision"], "deny", run_from)
 
     def test_harness_paths_ignore_case_on_macos(self):
         # A macOS volume ignores case by default: ~/.claude/Hooks is the hooks directory there.
