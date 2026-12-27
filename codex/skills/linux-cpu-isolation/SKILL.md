@@ -177,7 +177,8 @@ in `strategy-deployment`. What it does to the kernel:
   the bootloader through a marked drop-in,
   `/etc/default/grub.d/99-pgd-isolate-cores.cfg`, that appends to
   `GRUB_CMDLINE_LINUX_DEFAULT`, then `update-grub`; or through
-  `grubby --update-kernel=ALL`.
+  `grubby --update-kernel=ALL`, where there is no marked file and its undo
+  removes the isolation arguments from every boot entry, its own or not.
 - `IRQBALANCE_BANNED_CPULIST=LIST` under a marker line in irqbalance's
   configuration, with a backup and a restart of irqbalance where it runs,
   and every interrupt it may move off the cores now; those the kernel

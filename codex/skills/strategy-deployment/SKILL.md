@@ -268,8 +268,9 @@ them. `logs/<s>.cursor` (`.cursor.bad` once set aside) and
 first start skips what the journal already holds of the service, so the
 copy begins at the node's first line only when the copier ran before the
 node, as `just run` arranges. A run whose launcher's summary is in neither
-the copy nor its rotated files began before the copier did: read its first
-lines from the journal while it keeps them.
+the copy nor its rotated files has lost its first lines there, to a copier
+started after the node, a cursor set aside, or the week `logs/` keeps: read
+them from the journal while it keeps them.
 
 ## What the repository does not define
 
