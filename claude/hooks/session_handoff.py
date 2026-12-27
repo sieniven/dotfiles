@@ -29,16 +29,29 @@ Env: CLAUDE_HANDOFF_MAX_CHARS (default 8000), CLAUDE_HANDOFF_KEEP (30),
 CLAUDE_HANDOFF_MAX_AGE_DAYS for the startup pointer (7).
 """
 
-import datetime
-import glob
-import json
 import os
-import re
-import subprocess
 import sys
-import time
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# A hook loads its sibling modules by file, and takes its own directory off the
+# import path: nothing dropped beside the hooks, or put earlier on the path,
+# stands in for a module one of them imports.
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if __name__ == "__main__":
+    sys.path[:] = [p for p in sys.path if os.path.abspath(p or os.curdir) != _HERE]
+import importlib.util  # noqa: E402
+
+for _name in ("_common",):
+    if _name not in sys.modules:
+        _spec = importlib.util.spec_from_file_location(_name, os.path.join(_HERE, _name + ".py"))
+        sys.modules[_name] = importlib.util.module_from_spec(_spec)
+        _spec.loader.exec_module(sys.modules[_name])
+
+import datetime  # noqa: E402
+import glob  # noqa: E402
+import json  # noqa: E402
+import re  # noqa: E402
+import subprocess  # noqa: E402
+import time  # noqa: E402
 from _common import additional_context, run, state_dir  # noqa: E402
 
 HOOK = "session-handoff"

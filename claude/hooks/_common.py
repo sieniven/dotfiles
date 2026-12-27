@@ -35,9 +35,9 @@ MAX_DETAIL = 300
 # one by deleting it from this set once its log lines are real catches.
 OBSERVE_BY_DEFAULT = {
     "edit-guard:tests", "stop-gate:needs",
-    "bash-guard:push-protected", "bash-guard:amend", "bash-guard:secret-read", "bash-guard:devbox",
+    "bash-guard:push-protected", "bash-guard:amend", "bash-guard:devbox",
     "bash-guard:broadcast", "bash-guard:agent-git", "bash-guard:agent-policy",
-    "edit-guard:secret-read", "edit-guard:agent-policy", "stop-gate:background", "workflow-guard:model",
+    "edit-guard:agent-policy", "stop-gate:background", "workflow-guard:model",
 }
 OBSERVED = {"deny": "would-deny", "ask": "would-ask", "block": "would-block"}
 # Every check that writes to the gate log. scripts/gate_log.py reads this to
@@ -62,6 +62,44 @@ def is_secret_read(path):
     if any(fnmatch.fnmatch(name, p) for p in SECRET_READ_OK):
         return False
     return any(fnmatch.fnmatch(name, p) for p in SECRET_READ)
+
+
+def harness_files():
+    """The live harness as real paths: the directories its hooks run from, and
+    the settings files that name them.
+
+    `~/.claude/hooks` is usually a symlink into a dotfiles checkout, so it is
+    resolved, and the `settings.json` beside it there is the source the
+    installed `~/.claude/settings.json` is copied from. Another clone or a
+    worktree of that checkout resolves elsewhere and is not the harness.
+    """
+    claude = os.path.realpath(os.path.expanduser("~/.claude"))
+    hooks = os.path.realpath(os.path.join(claude, "hooks"))
+    dirs = [hooks, os.path.realpath(os.path.join(claude, "local", "hooks"))]
+    settings = [os.path.realpath(os.path.join(claude, "settings.json")), os.path.join(os.path.dirname(hooks), "settings.json")]
+    return dirs, settings
+
+
+def _fold(path):
+    """A macOS volume ignores case by default: `~/.claude/Hooks` is the hooks directory there."""
+    return path.lower() if sys.platform == "darwin" else path
+
+
+def in_harness(full):
+    """True when the real path `full` is a settings file of the live harness,
+    a hooks directory or anything inside one, a new file there included."""
+    dirs, settings = harness_files()
+    full = _fold(full)
+    return full in map(_fold, settings) or any(full == _fold(d) or full.startswith(_fold(d) + os.sep) for d in dirs)
+
+
+def holds_harness(full):
+    """True when the real path `full` is a directory the live harness sits
+    under, so that moving or removing it takes the harness with it."""
+    dirs, settings = harness_files()
+    link = os.path.join(os.path.realpath(os.path.expanduser("~/.claude")), "hooks")
+    under = _fold(full).rstrip(os.sep) + os.sep
+    return any(_fold(p).startswith(under) for p in dirs + settings + [link])
 
 
 def subagent_ask_denied(payload):

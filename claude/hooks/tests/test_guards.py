@@ -216,6 +216,51 @@ class BashGuardTest(unittest.TestCase):
     def test_unbalanced_quotes_fail_safe(self):
         self.assertEqual(self.decide("gh pr merge 1 'oops"), "deny")
 
+    def test_a_file_planted_beside_the_hooks_is_not_imported(self):
+        # Every hook used to put its own directory first on the import path, so a json.py dropped there ran inside all of them.
+        import shutil
+        copy = os.path.join(tempfile.mkdtemp(), "hooks")
+        shutil.copytree(HOOKS, copy, ignore=shutil.ignore_patterns("__pycache__", "tests"))
+        # msvcrt is a module no Unix has, which subprocess tries to import: only a directory off the path keeps it out.
+        for name in ("json", "fnmatch", "shlex", "re", "glob", "subprocess", "traceback", "datetime", "shutil", "msvcrt", "importlib"):
+            with open(os.path.join(copy, name + ".py"), "w") as fh:
+                fh.write("raise SystemExit('planted %s was imported')\n" % name)
+        # A module of the hooks' own names, put earlier on the path, must not stand in for the file beside them.
+        earlier = tempfile.mkdtemp()
+        for name in ("_common", "agent_policy", "format_tracker", "session_handoff"):
+            with open(os.path.join(earlier, name + ".py"), "w") as fh:
+                fh.write("raise SystemExit('planted %s was imported')\n" % name)
+        env = dict(os.environ, HOME=self.home, CLAUDE_HOOK_STATE_DIR=STATE, PYTHONPATH=earlier)
+        for script, payload in [
+            ("bash_guard.py", {"tool_name": "Bash", "tool_input": {"command": "gh pr merge 1"}, "cwd": self.home}),
+            ("edit_guard.py", {"tool_name": "Read", "tool_input": {"file_path": os.path.join(self.home, ".env")}, "cwd": self.home}),
+            ("workflow_guard.py", {"tool_name": "Workflow", "tool_input": {"script": "agent('x')"}, "cwd": self.home}),
+            ("suggest_compact.py", {"session_id": "s", "cwd": self.home}),
+            ("stop_gate.py", {"session_id": "s", "cwd": self.home, "stop_hook_active": True}),
+            ("format_tracker.py", {"tool_name": "Edit", "tool_input": {"file_path": os.path.join(self.home, "a.txt")}, "cwd": self.home}),
+        ]:
+            r = subprocess.run([sys.executable, os.path.join(copy, script)], input=json.dumps(payload), capture_output=True, text=True, env=env, timeout=30)
+            self.assertEqual(r.returncode, 0, script + ": " + r.stderr)
+            self.assertNotIn("planted", r.stdout + r.stderr, script)
+            self.assertNotIn("internal error", r.stderr, script)
+        r = subprocess.run([sys.executable, os.path.join(copy, "bash_guard.py")],
+                           input=json.dumps({"tool_name": "Bash", "tool_input": {"command": "gh pr merge 1"}, "cwd": self.home}),
+                           capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual(json.loads(r.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
+
+    def test_harness_paths_ignore_case_on_macos(self):
+        # A macOS volume ignores case by default: ~/.claude/Hooks is the hooks directory there.
+        code = (
+            "import os, sys; sys.path.insert(0, sys.argv[1]); sys.platform = sys.argv[2]; import _common as c; "
+            "h = os.path.realpath(os.path.expanduser('~/.claude')); "
+            "print(c.in_harness(h + '/Hooks/json.py'), c.in_harness(h + '/Settings.json'), c.in_harness(h + '/hooks2/x.py'))"
+        )
+        env = dict(os.environ, HOME=self.home)
+        run = lambda platform: subprocess.run([sys.executable, "-c", code, HOOKS, platform], capture_output=True, text=True, env=env, check=True).stdout.split()
+        self.assertEqual(run("darwin"), ["True", "True", "False"])
+        self.assertEqual(run("linux"), ["False", "False", "False"])
+
+
 
 class RemoteGuardTest(unittest.TestCase):
     """Every host but the dev hosts is read-only: anything else asks."""
@@ -332,6 +377,25 @@ class EditGuardTest(unittest.TestCase):
             fh.write("{}\n")
         self.assertEqual(self.decide("Edit", {"file_path": settings, "old_string": "{}", "new_string": "{ }"}), "ask")
         self.assertIsNone(self.decide("Edit", dict(edit, file_path=self.touch("dotfiles/claude/CLAUDE.md", "# guard\n"))))
+        # The settings file beside the linked hooks is the source the installed copy is made from.
+        source = self.touch("dotfiles/claude/settings.json", "{}\n")
+        self.assertEqual(self.decide("Edit", {"file_path": source, "old_string": "{}", "new_string": "{ }"}), "ask")
+
+    def test_a_new_file_beside_the_hooks_asks(self):
+        # Every hook puts its own directory first on the import path: a new json.py there is imported by all of them.
+        repo_hooks = os.path.join(self.dir, "dotfiles", "claude", "hooks")
+        os.makedirs(repo_hooks)
+        claude = os.path.join(self.home, ".claude")
+        os.makedirs(os.path.join(claude, "local"))
+        os.symlink(repo_hooks, os.path.join(claude, "hooks"))
+        for path in [os.path.join(claude, "hooks", "json.py"), os.path.join(repo_hooks, "shlex.py"),
+                     os.path.join(repo_hooks, "tests", "test_new.py"), os.path.join(claude, "local", "hooks", "login.py")]:
+            self.assertEqual(self.decide("Write", {"file_path": path, "content": "x = 1\n"}), "ask", path)
+        # A worktree or a second clone of the checkout is not the harness: its files are edited freely.
+        clone = self.touch("worktree/claude/hooks/bash_guard.py", "# guard\n")
+        self.assertIsNone(self.decide("Edit", {"file_path": clone, "old_string": "# guard", "new_string": "# changed"}))
+        self.assertIsNone(self.decide("Write", {"file_path": os.path.join(self.dir, "worktree", "claude", "hooks", "json.py"), "content": "x"}))
+        self.assertIsNone(self.decide("Write", {"file_path": os.path.join(self.dir, "worktree", "claude", "settings.json"), "content": "{}"}))
 
 
 def gate_log(state):
