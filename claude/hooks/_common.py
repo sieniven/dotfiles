@@ -47,6 +47,7 @@ CHECKS = (
     "bash-guard:direct-tests", "bash-guard:destructive", "bash-guard:secrets", "bash-guard:conflict-markers",
     "bash-guard:remote", "bash-guard:push-protected", "bash-guard:amend", "bash-guard:secret-read", "bash-guard:devbox",
     "bash-guard:broadcast", "bash-guard:agent-git", "bash-guard:agent-policy", "bash-guard:agent-host",
+    "bash-guard:harness",
     "edit-guard:lint-config", "edit-guard:secrets", "edit-guard:prod-config", "edit-guard:harness", "edit-guard:tests",
     "edit-guard:secret-read", "edit-guard:agent-policy",
     "stop-gate:debug", "stop-gate:verify", "stop-gate:needs", "stop-gate:background",

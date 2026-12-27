@@ -216,6 +216,102 @@ class BashGuardTest(unittest.TestCase):
     def test_unbalanced_quotes_fail_safe(self):
         self.assertEqual(self.decide("gh pr merge 1 'oops"), "deny")
 
+    def harness(self):
+        """A home whose ~/.claude/hooks links into a dotfiles checkout, as install.py leaves it,
+        and a second clone of that checkout, which is not the harness."""
+        checkout, other = tempfile.mkdtemp(), tempfile.mkdtemp()
+        for root in (checkout, other):
+            os.makedirs(os.path.join(root, "claude", "hooks"))
+            for rel in ("claude/hooks/bash_guard.py", "claude/settings.json"):
+                with open(os.path.join(root, rel), "w") as fh:
+                    fh.write("# guard\n")
+        claude = os.path.join(self.home, ".claude")
+        os.makedirs(os.path.join(claude, "local", "hooks"))
+        os.symlink(os.path.join(checkout, "claude", "hooks"), os.path.join(claude, "hooks"))
+        with open(os.path.join(claude, "settings.json"), "w") as fh:
+            fh.write("{}\n")
+        return checkout, other
+
+    def test_a_shell_write_to_the_harness_asks(self):
+        checkout, other = self.harness()
+        hooks, source = os.path.join(checkout, "claude", "hooks"), os.path.join(checkout, "claude", "settings.json")
+        for cmd in [
+            "echo x > ~/.claude/hooks/bash_guard.py", "echo x >> %s/bash_guard.py" % hooks, "echo '{}' | tee ~/.claude/settings.json",
+            "sed -i 's/a/b/' %s/bash_guard.py" % hooks, "sed -ni.bak p $HOME/.claude/hooks/bash_guard.py",
+            "perl -pi -e 's/DENY/ASK/' ~/.claude/hooks/bash_guard.py", "cd %s && : > json.py" % hooks, "touch ~/.claude/hooks/json.py",
+            "cp /tmp/x.py ~/.claude/hooks/", "cp /tmp/settings.json %s/claude/" % checkout, "cp -t ~/.claude/hooks /tmp/x.py",
+            "mv %s %s.bak" % (checkout, checkout), "mv ~/.claude/hooks/bash_guard.py /tmp/", "ln -sfn /tmp/evil ~/.claude/hooks",
+            "rm ~/.claude/hooks/bash_guard.py", "rm -rf %s/claude" % checkout, "chmod 000 ~/.claude/hooks/bash_guard.py",
+            "dd if=/dev/null of=%s" % source, "curl -s -o ~/.claude/hooks/x.py https://example.com/x",
+            "wget -O %s https://example.com/s" % source, "git -C %s checkout -- claude/hooks/bash_guard.py" % checkout,
+            "git -C %s restore claude/settings.json" % checkout, "cd %s && git checkout -- ." % checkout,
+            "python3 -c \"open('%s/bash_guard.py', 'w').write('')\"" % hooks,
+            "python3 -c \"import os; os.remove(os.path.expanduser('~/.claude/settings.json'))\"",
+            "bash -c 'sed -i s/a/b/ ~/.claude/hooks/bash_guard.py'", "sudo tee -a ~/.claude/local/hooks/login.py",
+        ]:
+            self.assertEqual(self.decide(cmd), "ask", cmd)
+
+    def test_reading_or_running_the_harness_is_not_a_write(self):
+        checkout, other = self.harness()
+        hooks = os.path.join(checkout, "claude", "hooks")
+        for cmd in [
+            "cat ~/.claude/hooks/bash_guard.py", "sed -n '1,20p' %s/bash_guard.py" % hooks, "python3 ~/.claude/hooks/bash_guard.py < /tmp/payload.json",
+            "echo '{}' | python3 %s/bash_guard.py 2>&1" % hooks, "cd %s && python3 -m unittest discover -s claude/hooks/tests" % checkout,
+            "cp ~/.claude/settings.json /tmp/settings.backup.json", "grep -rn harness ~/.claude/hooks/ > /tmp/out.txt",
+            "git -C %s status" % checkout, "git -C %s diff -- claude/hooks" % checkout, "git -C %s add claude/hooks/bash_guard.py" % checkout,
+            "python3 -c \"import json; print(json.load(open('%s/claude/settings.json')))\"" % checkout,
+            "python3 %s/claude/scripts/install.py --dry-run" % checkout, "ls -la ~/.claude/hooks", "rm -rf target && touch notes.txt",
+            # Another clone or a worktree of the checkout is not what the session runs.
+            "sed -i 's/a/b/' %s/claude/hooks/bash_guard.py" % other, "echo x > %s/claude/settings.json" % other,
+            "git -C %s checkout -- claude/hooks/bash_guard.py" % other, "rm -rf %s/claude" % other,
+        ]:
+            self.assertIsNone(self.decide(cmd), cmd)
+
+    def test_harness_writes_a_second_reader_got_through(self):
+        checkout, other = self.harness()
+        hooks = os.path.join(checkout, "claude", "hooks")
+        for cmd in [
+            # The descriptor in front of a redirect is not the command's last word, and `;>` is two operators.
+            "cp /tmp/x ~/.claude/hooks/json.py 2>&1", "ln -s /tmp/j.py ~/.claude/hooks/json.py 2>/dev/null",
+            "echo x >| ~/.claude/settings.json", "echo x;>~/.claude/hooks/bash_guard.py", "cp /tmp/x ~/.claude/hook?/",
+            # A copy that lands on a directory the harness sits under.
+            "cp -r /tmp/evil/claude %s/" % checkout, "rsync -a /tmp/evil/ ~/.claude/", "cp -rT /tmp/evil ~/.claude", "cp -r /tmp/evil/.claude ~/",
+            "rsync --remove-source-files ~/.claude/hooks/bash_guard.py /tmp/",
+            # Options that name where a command writes, in every spelling.
+            "curl -so ~/.claude/hooks/x.py https://example.com/x", "curl -o%s/x.py https://example.com/x" % hooks,
+            "wget -P ~/.claude/hooks https://example.com/x", "wget -qO ~/.claude/settings.json https://example.com/s",
+            "tar -xf /tmp/x.tar -C ~/.claude/hooks", "unzip -o /tmp/x.zip -d %s" % hooks, "sort -uo ~/.claude/settings.json /tmp/a",
+            "cp -t%s /tmp/x.py" % hooks,
+            # Editors in place, a mode that is not a reference file, a wrapper in front.
+            "awk -i inplace '{print}' ~/.claude/hooks/bash_guard.py", "yq -i '.x=1' ~/.claude/settings.json",
+            "vim -c wq ~/.claude/hooks/bash_guard.py", "patch ~/.claude/hooks/bash_guard.py", "chmod -r ~/.claude/hooks/bash_guard.py",
+            "chmod 000 %s/claude" % checkout, "ionice -c3 cp /tmp/x ~/.claude/hooks/",
+            "git --work-tree=%s checkout -- claude/hooks" % checkout, "git -C %s stash push -- claude/hooks" % checkout,
+            "pushd %s && echo x > json.py" % hooks, "cd %s && ln -s /tmp/json.py" % hooks,
+            # Given no place to write, a download, an unpacking and a patch land in the working directory.
+            "cd %s && tar xf /tmp/x.tar" % hooks, "cd ~/.claude/hooks && unzip /tmp/x.zip", "cd %s && patch -p0 < /tmp/p" % hooks,
+            "cd ~/.claude/hooks && curl -sO https://example.com/json.py", "cd %s && wget https://example.com/json.py" % hooks,
+            # Inline code names the path relatively, as an argument, attached to its option, or to another interpreter.
+            "cd %s && python3 -c \"open('json.py', 'w').write('')\"" % hooks,
+            "cd %s && python3 -c \"open('claude/settings.json', 'w')\"" % checkout,
+            "python3 -c 'import sys; open(sys.argv[1], \"w\")' ~/.claude/hooks/json.py",
+            "python3.12 -c \"open('%s/x.py', 'w')\"" % hooks, "python3 -c\"open('%s/x.py','w')\"" % hooks,
+            "perl -e 'open(F, \">%s/json.py\")'" % hooks, "node --eval \"require('fs').writeFileSync('%s/x.js', '')\"" % hooks,
+        ]:
+            self.assertEqual(self.decide(cmd), "ask", cmd)
+
+    def test_what_the_shell_check_does_not_see(self):
+        # Pinned so the limits in the hook's docstring stay true: a text check knows the writers it names.
+        checkout, other = self.harness()
+        hooks = os.path.join(checkout, "claude", "hooks")
+        for cmd in [
+            "bash <<'EOF'\nsed -i s/a/b/ ~/.claude/hooks/bash_guard.py\nEOF", "python3 - <<'EOF'\nopen('%s/x.py', 'w')\nEOF" % hooks,
+            "echo 'rm ~/.claude/hooks/bash_guard.py' | bash", "python3 /tmp/rewrite.py", "D=~/.claude/hooks; rm $D/bash_guard.py",
+            "find ~/.claude/hooks -name '*.py' -delete", "python3 -m json.tool /tmp/evil.json ~/.claude/settings.json",
+            "uniq /tmp/x ~/.claude/hooks/bash_guard.py", "cd %s && git checkout other-branch" % checkout, "cd %s && git pull" % checkout,
+        ]:
+            self.assertIsNone(self.decide(cmd), cmd)
+
     def test_a_file_planted_beside_the_hooks_is_not_imported(self):
         # Every hook used to put its own directory first on the import path, so a json.py dropped there ran inside all of them.
         import shutil
@@ -260,6 +356,27 @@ class BashGuardTest(unittest.TestCase):
         self.assertEqual(run("darwin"), ["True", "True", "False"])
         self.assertEqual(run("linux"), ["False", "False", "False"])
 
+    def test_harness_false_stops_a_second_reader_found(self):
+        checkout, other = self.harness()
+        hooks = os.path.join(checkout, "claude", "hooks")
+        for cmd in [
+            # Moving or linking a file into a directory the harness sits under moves no part of it.
+            "mv /tmp/x.tgz ~/", "mv notes.md %s/" % checkout, "ln -s /opt/tool %s/" % checkout, "mv /tmp/a ~/.claude/",
+            "cd %s && mv a.md claude/" % checkout, "cd %s && git mv claude/agents/a.md claude/" % checkout,
+            "cd %s && git rm -r --cached ." % checkout, "cp -r /tmp/x/ %s/" % checkout,
+            "touch -r ~/.claude/settings.json /tmp/x", "tar -czf /tmp/h.tgz -C ~/.claude hooks", "wc -l ~/.claude/hooks/*.py",
+            "cp -t /tmp ~/.claude/hooks/bash_guard.py", "tar -czf /tmp/hooks.tgz ~/.claude/hooks", "zip -r /tmp/h.zip ~/.claude/hooks",
+            "for f in ~/.claude/hooks/*.py; do python3 $f < /tmp/payload.json; done", "cd %s && date && make test" % hooks,
+            "git -C %s log -p -- claude/hooks" % checkout, "ruff check %s" % hooks, "code ~/.claude/hooks/bash_guard.py",
+            "python3 -c \"print(open('%s/bash_guard.py').read())\"" % hooks, "head -n 10 > /tmp/f",
+            "cd %s && curl -s https://example.com/x | head" % hooks, "cd %s && tar tf /tmp/x.tar" % hooks,
+            "cd /tmp && tar xf x.tar && unzip x.zip && wget https://example.com/x",
+            "diff ~/.claude/settings.json %s/claude/settings.json" % checkout, "awk '/inplace/' ~/.claude/hooks/bash_guard.py",
+            "find ~/.claude/hooks -name '*.py' | head", "sed -n 1,5p ~/.claude/hooks/bash_guard.py > /tmp/a.txt 2>&1",
+            "cd %s && python3 -m unittest discover -s tests 2>&1 | tail -3" % hooks, "cd %s && git status && git diff" % hooks,
+            "python3 -c \"print(open('%s_backup/x').read())\"" % hooks,
+        ]:
+            self.assertIsNone(self.decide(cmd), cmd)
 
 
 class RemoteGuardTest(unittest.TestCase):

@@ -34,6 +34,21 @@ Checks (ids for CLAUDE_HOOKS_DISABLE, prefixed `bash-guard:`):
   secret-read  deny  `cat`/`grep`/... of a `.env`, private key or keypair file, by name, on
                      standard input, behind `-f`, or through an `--include`/`-g` glob that
                      asks for one. A grep pattern or a sed or awk script is not a file
+  harness      ask   a shell write to the live harness, by the plain ways to write a file:
+                     a redirect, `tee`, `sed -i` and the other editors in place, a copy or
+                     a move onto it, `rm`, `chmod`, a download or an archive unpacked onto
+                     it, a git checkout of its path, inline interpreter code that names it
+                     and writes. The harness is ~/.claude/settings.json, the hooks'
+                     directory behind ~/.claude/hooks with the settings.json beside it, and
+                     ~/.claude/local/hooks; a worktree or another clone is not. Reading a
+                     hook, running one and running its tests are not writes. Not seen:
+                     a here-document, a here-string or a script file that does the writing;
+                     a pipe into a shell, an interpreter or `xargs`; a wrapper that takes a
+                     command string (`su -c`, `tmux`, `env -S`); a writer not named in
+                     `check_harness` (`find -delete`, `python3 -m json.tool in out`, `uniq
+                     in out`, sed's `w` command); a path held in a variable, computed, or
+                     spelled with braces; a patch that names its paths inside (`git apply`);
+                     a git operation on the whole tree
   devbox       deny  the dev-box launcher API by any client but `devbox.py`
   broadcast    ask   `cast send`, `forge script|create --broadcast`, `solana program deploy`,
                      `anchor deploy` unless the RPC is local; deny for agents that never broadcast
@@ -61,11 +76,14 @@ for _name in ("_common", "agent_policy"):
         _spec.loader.exec_module(sys.modules[_name])
 
 import fnmatch  # noqa: E402
+import glob  # noqa: E402
 import re  # noqa: E402
 import shlex  # noqa: E402
 import subprocess  # noqa: E402
 import agent_policy  # noqa: E402
-from _common import decide, enabled, is_secret_read, pre_tool_decision, run, subagent_ask_denied  # noqa: E402
+from _common import (  # noqa: E402
+    decide, enabled, harness_files, holds_harness, in_harness, is_secret_read, pre_tool_decision, run, subagent_ask_denied,
+)
 
 HOOK = "bash-guard"
 HOME = os.path.realpath(os.path.expanduser("~"))
@@ -917,6 +935,204 @@ def check_secret_read(head, argv, reads, ctx, findings):
                                           " names from `.env.example`, or ask the user for the value you need." % (head, os.path.basename(hit)))
 
 
+# --------------------------------------------------------------------------
+# The harness's own files
+
+HARNESS_MSG = (
+    "`%s` would change `%s`, part of the Claude Code harness (its settings or a guard hook). A guard changes in a"
+    " pull request the user reads; say what you want changed and why."
+)
+# Commands that change each file they are given.
+HARNESS_WRITERS = {
+    "tee", "rm", "unlink", "shred", "truncate", "chmod", "chown", "chgrp", "touch", "patch",
+    "vi", "vim", "nvim", "ex", "ed", "nano", "emacs",
+}
+# Of those, the ones that take what lies under a directory with it.
+HOLDER_WRITERS = {"rm", "chmod", "chown", "chgrp"}
+# Commands whose last operand, or `-t` value, is where they write.
+COPIERS = {"cp", "mv", "install", "ln", "rsync", "scp"}
+# Options whose value is a file or a directory the command writes into.
+OUTPUT_OPTS = {
+    "dd": ("of",), "curl": ("-o", "--output", "--output-dir"), "wget": ("-O", "--output-document", "-P", "--directory-prefix"),
+    "tar": ("-C", "--directory"), "unzip": ("-d",), "sort": ("-o", "--output"), "patch": ("-d", "--directory", "-o", "--output"),
+}
+SED_INPLACE = re.compile(r"^-[A-Za-z]*i|^--in-place")
+PERL_INPLACE = re.compile(r"^-(?![MmIFxVDC])[A-Za-z0-9]*i")
+GIT_TREE_WRITES = {"checkout", "restore", "clean", "rm"}
+GIT_PATH_WRITES = {"mv", "stash"}
+# Interpreters and the options that carry code inline. The code is opaque: it
+# is a write when it holds something that writes and names a harness path.
+INLINE_OPTS = {"python": ("-c",), "perl": ("-e", "-E"), "ruby": ("-e",), "node": ("-e", "--eval", "-p", "--print"), "php": ("-r",)}
+WRITE_HINT = re.compile(
+    r"open\s*\([^)]*,\s*['\"][rwaxbt+]*[wax+]|['\"]\s*>|>\s*['\"]|\bwrite|unlink|\bremove|\bdelete|rmtree|\brename"
+    r"|replace\s*\(|truncate|chmod|chown|symlink|shutil|os\.system|subprocess|writeFile|appendFile|file_put_contents"
+)
+STRING = re.compile(r"""(['"])((?:(?!\1).)*)\1""")
+
+
+def harness_spellings():
+    """The harness paths as the text of a command would spell them."""
+    dirs, settings = harness_files()
+    out = set()
+    for home in {os.path.realpath(os.path.expanduser("~")), os.path.expanduser("~")}:
+        for p in dirs + settings + [os.path.join(home, ".claude", "hooks"), os.path.join(home, ".claude", "settings.json")]:
+            out.add(p)
+            if p.startswith(home + os.sep):
+                out.update(prefix + p[len(home):] for prefix in ("~", "$HOME", "${HOME}"))
+    return out
+
+
+def code_names_harness(code, cwd):
+    """The harness path a piece of inline code names, by any spelling or as a
+    quoted path that resolves into it, else None."""
+    for s in sorted(harness_spellings(), key=len, reverse=True):
+        if re.search(re.escape(s) + r"(?![\w.-])", code):
+            return s
+    for _, literal in STRING.findall(code):
+        if literal and not any(c.isspace() for c in literal) and ("/" in literal or literal.endswith((".py", ".json"))):
+            try:
+                if in_harness(resolve(cwd, literal)):
+                    return literal
+            except (ValueError, OSError):
+                continue
+    return None
+
+
+def git_paths(argv, ctx):
+    """(base directory, subcommand, arguments) of a git command."""
+    i, repo = 1, ctx.cwd
+    while i < len(argv) and argv[i].startswith("-"):
+        opt, eq, value = argv[i].partition("=")
+        if opt in ("-C", "-c", "--git-dir", "--work-tree", "--namespace") and not eq and i + 1 < len(argv):
+            value = argv[i + 1]
+            i += 1
+        if opt in ("-C", "--work-tree") and value:
+            try:
+                repo = resolve(repo, value)
+            except (ValueError, OSError):
+                pass
+        i += 1
+    if i >= len(argv):
+        return repo, None, []
+    return repo, argv[i], argv[i + 1:]
+
+
+def option_values(argv, names):
+    """The values a command line gives to the named options: `-o X`, `-oX`, `--output X`, `--output=X`, `of=X`."""
+    out = []
+    for i, a in enumerate(argv[1:], start=1):
+        for name in names:
+            if a == name and i + 1 < len(argv):
+                out.append(argv[i + 1])
+            elif name.startswith("--") and a.startswith(name + "="):
+                out.append(a[len(name) + 1:])
+            elif not name.startswith("-") and a.startswith(name + "="):
+                out.append(a[len(name) + 1:])
+            elif len(name) == 2 and name.startswith("-") and a.startswith(name) and len(a) > 2 and not a.startswith("--"):
+                out.append(a[2:])
+            elif len(name) == 2 and name.startswith("-") and short_cluster(a) and a.endswith(name[1]) and i + 1 < len(argv):
+                out.append(argv[i + 1])  # the last letter of a cluster: `curl -so FILE`
+    return out
+
+
+def writes_here(head, argv):
+    """True for a download, an unpacking or a patch that lands in the working directory."""
+    if head == "tar":
+        return "--extract" in argv or "--get" in argv or (len(argv) > 1 and "x" in argv[1].split("=")[0] and not argv[1].startswith("--"))
+    if head == "curl":
+        return any(a in ("--remote-name", "--remote-name-all") or (short_cluster(a) and "O" in a) for a in argv[1:])
+    return head in ("unzip", "patch", "wget")
+
+
+def check_harness(head, argv, writes, ctx, findings):
+    """Ask before a shell command writes to the live harness: its settings files
+    and the hooks' directories (`_common.harness_files`).
+
+    It knows the plain ways to write a file: a redirect, an editor in place, a
+    copy or a move onto it, a removal or a change of mode, a download or an
+    archive unpacked onto it, a git checkout of its path, and inline
+    interpreter code that names it and writes. Reading a hook, running one and
+    running its tests are not writes. A text check sees no further: a writer
+    not named here, a script file or a here-document that does the writing, a
+    path a command computes, and a git operation on the whole tree pass."""
+
+    def expand(word, base):
+        """The real paths a word names: its own, or those a glob in it matches."""
+        try:
+            path = resolve(base, word)
+            if any(c in word for c in "*?["):
+                return [os.path.realpath(p) for p in glob.glob(path)] or [path]
+            return [path]
+        except (ValueError, OSError):
+            return []
+
+    def named(words, base=None, holders=False):
+        for w in words:
+            if w and any(in_harness(p) or (holders and holds_harness(p)) for p in expand(w, base or ctx.cwd)):
+                return w
+        return None
+
+    target = named(writes)
+    if target is None and argv:
+        key = ALIASES.get(head, head)
+        operands = [a for a in argv[1:] if not a.startswith("-")]
+        if head in COPIERS:
+            dests = option_values(argv, ("-t", "--target-directory"))
+            dests = dests or operands[-1:]
+            sources = [o for o in operands if o not in dests]
+            names = [os.path.basename(s.rstrip("/")) for s in sources]
+            # A copy into a directory lands on <directory>/<name of the source>; `ln -s target` lands in the working directory.
+            landed = [os.path.join(d, n) for d in dests for n in names if n not in ("", ".", "..")]
+            if len(operands) == 1:
+                landed.append(os.path.basename(operands[0].rstrip("/")))
+            # `rsync src/ dest`, `cp -T src dest` and `cp src/. dest` pour the source's contents into the destination itself.
+            pours = any(s.endswith("/.") or (head == "rsync" and s.endswith("/")) for s in sources) or any(
+                a == "--no-target-directory" or (short_cluster(a) and "T" in a) for a in argv[1:])
+            target = named(dests) or named(landed, holders=True) or (named(dests, holders=True) if pours else None)
+            if target is None and (head == "mv" or "--remove-source-files" in argv):
+                target = named(sources, holders=True)
+        elif head == "git":
+            repo, sub, args = git_paths(argv, ctx)
+            paths = args[args.index("--") + 1:] if "--" in args else [a for a in args if not a.startswith("-")]
+            staged_only = any(a in ("--staged", "-S", "--cached") for a in args) and not any(a in ("--worktree", "-W") for a in args)
+            if sub in GIT_TREE_WRITES and not staged_only:
+                target = named(paths, base=repo, holders=True)
+            elif sub in GIT_PATH_WRITES:
+                target = named(paths, base=repo)
+        elif head in HARNESS_WRITERS:
+            if head in ("touch", "truncate"):  # `-r FILE` only reads FILE's times or size
+                skip = set(option_values(argv, ("-r", "--reference")))
+                operands = [o for o in operands if o not in skip]
+            target = named(operands, holders=head in HOLDER_WRITERS)
+        elif (key == "sed" and any(SED_INPLACE.match(a) for a in argv[1:])) or (
+            head in ("perl", "ruby") and any(PERL_INPLACE.match(a) for a in argv[1:])) or (
+            key == "awk" and "inplace" in option_values(argv, ("-i", "--include"))) or (
+            head == "yq" and any(a.startswith("--inplace") or (short_cluster(a) and "i" in a) for a in argv[1:])):
+            target = named(operands)
+        if target is None and head in OUTPUT_OPTS:
+            outputs = option_values(argv, OUTPUT_OPTS[head])
+            target = named(outputs)
+            # Given no place to write, these write into the working directory.
+            if target is None and not outputs and writes_here(head, argv) and in_harness(os.path.realpath(ctx.cwd)):
+                target = os.path.basename(ctx.cwd)
+        # Inline code: opaque, so a write when it holds something that writes and names the harness.
+        flags = INLINE_OPTS.get("python" if re.match(r"^python[0-9.]*$", head) else head, ())
+        for j, a in enumerate(argv[1:], start=1):
+            code = None
+            if a in flags and j + 1 < len(argv):
+                code, rest = argv[j + 1], argv[j + 2:]
+            elif flags and short_cluster(a) and "-" + a[-1] in flags and j + 1 < len(argv):
+                code, rest = argv[j + 1], argv[j + 2:]
+            elif any(len(f) == 2 and a.startswith(f) and len(a) > 2 for f in flags):
+                code, rest = a[2:], argv[j + 1:]
+            if code is not None:
+                if target is None and WRITE_HINT.search(code):
+                    target = code_names_harness(code, ctx.cwd) or named([r for r in rest if not r.startswith("-")])
+                break
+    if target is not None:
+        findings.add(ASK, "harness", HARNESS_MSG % (head or ">", os.path.basename(target.rstrip("/")) or target))
+
+
 def check_devbox(head, argv, findings):
     if head in DEVBOX_TEXT_HEADS or head == "devbox.py":
         return
@@ -973,6 +1189,8 @@ def analyze(command, ctx, findings, depth=0, remote_only=False):
         ctx.depth = depth
         argv, assigns = unwrap(raw, Findings() if remote_only else findings)
         head = os.path.basename(argv[0]) if argv else ""
+        if not remote_only:
+            check_harness(head, argv, writes, ctx, findings)
         if not argv:
             continue
         check_agent_commands(raw, argv, ctx, findings)
