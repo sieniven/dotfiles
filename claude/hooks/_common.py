@@ -35,9 +35,9 @@ MAX_DETAIL = 300
 # one by deleting it from this set once its log lines are real catches.
 OBSERVE_BY_DEFAULT = {
     "edit-guard:tests", "stop-gate:needs",
-    "bash-guard:push-protected", "bash-guard:amend", "bash-guard:devbox",
+    "bash-guard:push-protected", "bash-guard:amend", "bash-guard:secret-read", "bash-guard:devbox",
     "bash-guard:broadcast", "bash-guard:agent-git", "bash-guard:agent-policy",
-    "edit-guard:agent-policy", "stop-gate:background", "workflow-guard:model",
+    "edit-guard:secret-read", "edit-guard:agent-policy", "stop-gate:background", "workflow-guard:model",
 }
 OBSERVED = {"deny": "would-deny", "ask": "would-ask", "block": "would-block"}
 # Every check that writes to the gate log. scripts/gate_log.py reads this to

@@ -57,27 +57,31 @@ class Base(unittest.TestCase):
 
 class GlobalGapsTest(Base):
     def test_new_checks_only_observe_until_enforced(self):
-        for cmd in ["git push origin main", "git commit --amend -m x", "cast send 0xabc 'f()'",
+        for cmd in ["git push origin main", "git commit --amend -m x", "cat .env", "cast send 0xabc 'f()'",
                     "python3 -c 'open(\"https://x/api/workstations/1\")'"]:
             self.assertIsNone(self.bash(cmd, enforce=False), cmd)
+        self.assertIsNone(self.file("Read", self.touch(".env"), enforce=False))
 
-    def test_secret_reads_act_without_being_named(self):
-        self.assertEqual(self.bash("cat .env", enforce=False), "deny")
-        self.assertEqual(self.file("Read", self.touch(".env"), enforce=False), "deny")
-        self.assertFalse({"bash-guard:secret-read", "edit-guard:secret-read"} & OBSERVE_BY_DEFAULT)
+    def test_a_secrets_file_is_read_until_the_check_is_named(self):
+        # Reading a `.env` or a key file is logged, never stopped, unless CLAUDE_HOOKS_ENFORCE names the check.
+        self.assertTrue({"bash-guard:secret-read", "edit-guard:secret-read"} <= OBSERVE_BY_DEFAULT)
+        for cmd in ["cat .env", "grep KEY deploy/.env.prod", "head -3 ~/.ssh/id_ed25519", "cat < .env"]:
+            self.assertIsNone(self.bash(cmd, enforce=False), cmd)
+        for name in (".env", ".env.test", "server.key"):
+            self.assertIsNone(self.file("Read", self.touch(name), enforce=False), name)
 
     def test_a_pattern_or_a_script_is_not_a_file(self):
-        # The first is the one line this check logged while it only observed: the pattern ends in `.key`.
+        # With the check switched on. The first is the one line it has logged: the pattern ends in `.key`.
         for cmd in ["grep 'ALERTS\\|alert.key' crates/monitor/src/lib.rs", "grep -rn id_rsa docs/", "grep -e id_ed25519 -r .",
                     "rg '\\.env' README.md", "sed -n '/\\.env/p' docs/setup.md", "awk '/id_rsa/' notes.txt",
                     "rg -g '*.rs' -g '!*.key' secret", "grep -rn foo --include='*.json' .",
                     # A glob that takes everything in asks for no secrets file: eight such greps ran in one session.
                     "grep -rn dry_run strategy --include='*'", "grep -rn x --include=* .", "rg -g '.*' x"]:
-            self.assertIsNone(self.bash(cmd, enforce=False), cmd)
+            self.assertIsNone(self.bash(cmd), cmd)
         for cmd in ["sed -n '1,5p' .env", "awk -F= '/KEY/{print $2}' config/.env.local", "grep -F token wallet-keypair.json",
                     "grep -e KEY -e TOKEN .env", "grep -rneKEY .env", "grep -r KEY . --include=.env",
                     "grep -rn SECRET --include '.env*' .", "rg -g '*.key' BEGIN", "rg -g '**/.env*' KEY"]:
-            self.assertEqual(self.bash(cmd, enforce=False), "deny", cmd)
+            self.assertEqual(self.bash(cmd), "deny", cmd)
 
     def test_secret_reads_a_second_reader_found(self):
         # A glob that names a secrets file, a file an option reads, words after `--`, a file on standard input.
@@ -87,12 +91,12 @@ class GlobalGapsTest(Base):
                     "grep KEY < deploy/.env.prod", "zgrep KEY .env", "gawk '{print}' .env", "gawk -i .env 1 /dev/null",
                     # A reader named with a secrets file is denied whatever it would print, as before.
                     "grep -q KEY .env", "grep -e -q -e '' .env", "sed -i 's/^PORT=.*/PORT=8080/' .env"]:
-            self.assertEqual(self.bash(cmd, enforce=False), "deny", cmd)
+            self.assertEqual(self.bash(cmd), "deny", cmd)
         # The value of an option is not a file, and a program that is no reader may take a file on standard input.
         for cmd in ["rg -d 2 .env src", "grep --group-separator xx .env src", "grep -A 3 .env README.md",
                     "cat .env.example < /dev/null", "some-tool < .env", "timeout 5 grep -rn x src > out.txt",
                     "rg --type-add 'web:*.html,*.css' -tweb x"]:
-            self.assertIsNone(self.bash(cmd, enforce=False), cmd)
+            self.assertIsNone(self.bash(cmd), cmd)
 
     def test_the_parser_keeps_a_word_that_is_no_descriptor(self):
         # `5 >` is a word and a redirect, `2>` a descriptor: only the first belongs to the command.
