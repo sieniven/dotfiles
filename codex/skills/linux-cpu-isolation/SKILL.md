@@ -177,8 +177,7 @@ in `strategy-deployment`. What it does to the kernel:
   the bootloader through a marked drop-in,
   `/etc/default/grub.d/99-pgd-isolate-cores.cfg`, that appends to
   `GRUB_CMDLINE_LINUX_DEFAULT`, then `update-grub`; or through
-  `grubby --update-kernel=ALL`, where there is no marked file and its undo
-  removes the isolation arguments from every boot entry, its own or not.
+  `grubby --update-kernel=ALL`, where there is no marked file.
 - `IRQBALANCE_BANNED_CPULIST=LIST` under a marker line in irqbalance's
   configuration, with a backup and a restart of irqbalance where it runs,
   and every interrupt it may move off the cores now; those the kernel
@@ -186,11 +185,15 @@ in `strategy-deployment`. What it does to the kernel:
 - It refuses, before any write: a core that is not online; core 0; a core
   whose SMT sibling the list leaves out, unless `--share-siblings`; a list
   that leaves no housekeeping core; an isolation already set in another
-  GRUB file (remove it there, then re-run); its own drop-in or a boot entry
-  already naming other cores (`--undo`, then isolate the full set); an
-  irqbalance configuration already banning other cores (make it
-  `IRQBALANCE_BANNED_CPULIST=LIST`, then re-run); a host with neither
-  `update-grub` nor `grubby`.
+  GRUB file (remove it there, then re-run); its own drop-in already holding
+  a different line, or a boot entry where grubby is the tool already naming
+  other cores (`--undo`, then isolate the full set); an irqbalance ban that
+  is not exactly `IRQBALANCE_BANNED_CPULIST=LIST` (make it that, then
+  re-run); a host with neither `update-grub` nor `grubby`.
+- `--undo` deletes the drop-in, or where grubby is the tool removes the
+  isolation arguments from every boot entry, whoever set them, and removes
+  the marked irqbalance ban; it leaves the backups, and the interrupts it
+  moved return only at the reboot.
 - It does not touch idle and frequency states, sysctls, workqueue masks,
   the NIC's queues or the clocksource. Each of those is a separate host
   change, kept to the same rules.

@@ -192,11 +192,10 @@ read back), `process_cores` and `isolated_cores`. Its
   option.
 - Each source has its own thread; a composite runner over several agents
   does not exist, and `Engine::run` consumes the engine.
-- Pinning is Linux-only and refuses elsewhere. Each pinned test returns
-  early on a host that permits it too few cores (three for most, four for
-  the shared-core duty test), and a plain test run reports that as `ok`;
-  `just pinned-tests` refuses a host that permits fewer than four instead
-  of passing on those returns. `just quiet-hop` is Linux-only.
+- Pinning is Linux-only and refuses elsewhere. Some pinned tests return
+  early when the process may run on too few cores, and a plain test run
+  reports that as `ok`; `just pinned-tests` runs them and refuses off
+  Linux or below four permitted cores. `just quiet-hop` needs only Linux.
 
 `strategy-mm-maker`'s node spawns no thread and nothing in it is async: its
 `MmStrategy` callbacks run on the engine thread, inside the engine's turn,
