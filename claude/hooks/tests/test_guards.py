@@ -232,6 +232,20 @@ class BashGuardTest(unittest.TestCase):
             fh.write("{}\n")
         return checkout, other
 
+    def shell_check(self, command):
+        """The decision with `bash-guard:harness` named: the check starts in observe mode."""
+        return self.decide(command, env={"CLAUDE_HOOKS_ENFORCE": "bash-guard:harness"})
+
+    def test_the_shell_check_logs_until_it_is_named(self):
+        # A new check writes the line it would have asked on and lets the call through.
+        self.harness()
+        state = tempfile.mkdtemp()
+        cmds = ["sed -i 's/a/b/' ~/.claude/hooks/bash_guard.py", "echo '{}' > ~/.claude/settings.json", "rm ~/.claude/hooks/bash_guard.py"]
+        for cmd in cmds:
+            self.assertIsNone(self.decide(cmd, env={"CLAUDE_HOOK_STATE_DIR": state}), cmd)
+        self.assertEqual([(e["check"], e["outcome"]) for e in gate_log(state)], [("bash-guard:harness", "would-ask")] * len(cmds))
+        self.assertEqual(self.shell_check(cmds[0]), "ask")
+
     def test_a_shell_write_to_the_harness_asks(self):
         checkout, other = self.harness()
         hooks, source = os.path.join(checkout, "claude", "hooks"), os.path.join(checkout, "claude", "settings.json")
@@ -249,7 +263,7 @@ class BashGuardTest(unittest.TestCase):
             "python3 -c \"import os; os.remove(os.path.expanduser('~/.claude/settings.json'))\"",
             "bash -c 'sed -i s/a/b/ ~/.claude/hooks/bash_guard.py'", "sudo tee -a ~/.claude/local/hooks/login.py",
         ]:
-            self.assertEqual(self.decide(cmd), "ask", cmd)
+            self.assertEqual(self.shell_check(cmd), "ask", cmd)
 
     def test_reading_or_running_the_harness_is_not_a_write(self):
         checkout, other = self.harness()
@@ -265,7 +279,7 @@ class BashGuardTest(unittest.TestCase):
             "sed -i 's/a/b/' %s/claude/hooks/bash_guard.py" % other, "echo x > %s/claude/settings.json" % other,
             "git -C %s checkout -- claude/hooks/bash_guard.py" % other, "rm -rf %s/claude" % other,
         ]:
-            self.assertIsNone(self.decide(cmd), cmd)
+            self.assertIsNone(self.shell_check(cmd), cmd)
 
     def test_harness_writes_a_second_reader_got_through(self):
         checkout, other = self.harness()
@@ -298,7 +312,7 @@ class BashGuardTest(unittest.TestCase):
             "python3.12 -c \"open('%s/x.py', 'w')\"" % hooks, "python3 -c\"open('%s/x.py','w')\"" % hooks,
             "perl -e 'open(F, \">%s/json.py\")'" % hooks, "node --eval \"require('fs').writeFileSync('%s/x.js', '')\"" % hooks,
         ]:
-            self.assertEqual(self.decide(cmd), "ask", cmd)
+            self.assertEqual(self.shell_check(cmd), "ask", cmd)
 
     def test_what_the_shell_check_does_not_see(self):
         # Pinned so the limits in the hook's docstring stay true: a text check knows the writers it names.
@@ -310,7 +324,7 @@ class BashGuardTest(unittest.TestCase):
             "find ~/.claude/hooks -name '*.py' -delete", "python3 -m json.tool /tmp/evil.json ~/.claude/settings.json",
             "uniq /tmp/x ~/.claude/hooks/bash_guard.py", "cd %s && git checkout other-branch" % checkout, "cd %s && git pull" % checkout,
         ]:
-            self.assertIsNone(self.decide(cmd), cmd)
+            self.assertIsNone(self.shell_check(cmd), cmd)
 
     def test_a_file_planted_beside_the_hooks_is_not_imported(self):
         # Every hook used to put its own directory first on the import path, so a json.py dropped there ran inside all of them.
@@ -382,7 +396,7 @@ class BashGuardTest(unittest.TestCase):
             "cd %s && python3 -m unittest discover -s tests 2>&1 | tail -3" % hooks, "cd %s && git status && git diff" % hooks,
             "python3 -c \"print(open('%s_backup/x').read())\"" % hooks,
         ]:
-            self.assertIsNone(self.decide(cmd), cmd)
+            self.assertIsNone(self.shell_check(cmd), cmd)
 
 
 class RemoteGuardTest(unittest.TestCase):

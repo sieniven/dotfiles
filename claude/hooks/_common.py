@@ -36,7 +36,7 @@ MAX_DETAIL = 300
 OBSERVE_BY_DEFAULT = {
     "edit-guard:tests", "stop-gate:needs",
     "bash-guard:push-protected", "bash-guard:amend", "bash-guard:secret-read", "bash-guard:devbox",
-    "bash-guard:broadcast", "bash-guard:agent-git", "bash-guard:agent-policy",
+    "bash-guard:broadcast", "bash-guard:agent-git", "bash-guard:agent-policy", "bash-guard:harness",
     "edit-guard:secret-read", "edit-guard:agent-policy", "stop-gate:background", "workflow-guard:model",
 }
 OBSERVED = {"deny": "would-deny", "ask": "would-ask", "block": "would-block"}
