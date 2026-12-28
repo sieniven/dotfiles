@@ -4,7 +4,8 @@
 Agents often "fix" a failing check by weakening the check. This hook turns
 edits to lint/format configuration, crate-wide lint allows, credentials and
 production/risk configuration into a permission prompt, so the user decides.
-Creating a new file is always allowed; only changes to existing files ask.
+Creating a new file is allowed everywhere but beside the hooks; elsewhere only
+changes to existing files ask.
 
 Checks (ids for CLAUDE_HOOKS_DISABLE, prefixed `edit-guard:`):
   lint-config  linter/formatter config files, lint tables in pyproject/Cargo.toml,
@@ -12,9 +13,12 @@ Checks (ids for CLAUDE_HOOKS_DISABLE, prefixed `edit-guard:`):
   secrets      .env files, keys and certificates
   prod-config  production / live / risk-limit config files, plus any globs in
                CLAUDE_PROTECTED_PATHS (comma-separated fnmatch patterns)
-  harness      ~/.claude/settings.json and the hooks themselves, resolved through
-               symlinks so a hooks/ directory linked into a dotfiles checkout
-               is guarded under either path
+  harness      ~/.claude/settings.json, the hooks' directory and the machine's
+               ~/.claude/local/hooks, resolved through symlinks so a hooks/
+               directory linked into a dotfiles checkout is guarded under either
+               path, with the settings.json beside it there (the source of the
+               installed copy). A new file in a hooks directory asks too. A
+               worktree or another clone of that checkout is not the harness
   tests        an existing test, or a fixture, golden or expected-output file,
                whose existing lines the edit removes or rewrites, or that gains
                a skip or ignore marker. Adding lines is never flagged. Starts in
@@ -27,20 +31,30 @@ Checks (ids for CLAUDE_HOOKS_DISABLE, prefixed `edit-guard:`):
                existing file by an agent that may only create files
 """
 
-import fnmatch
 import os
-import re
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# A hook loads its sibling modules by file, and takes its own directory off the
+# import path: nothing dropped beside the hooks, or put earlier on the path,
+# stands in for a module one of them imports.
+# Resolved on both sides: ~/.claude/hooks is a link, and Python puts the real directory on the path.
+_HERE = os.path.dirname(os.path.realpath(__file__))
+if __name__ == "__main__":
+    sys.path[:] = [p for p in sys.path if os.path.realpath(p or os.curdir) != _HERE]
+import importlib.util  # noqa: E402
+
+for _name in ("_common", "agent_policy"):
+    if _name not in sys.modules:
+        _spec = importlib.util.spec_from_file_location(_name, os.path.join(_HERE, _name + ".py"))
+        sys.modules[_name] = importlib.util.module_from_spec(_spec)
+        _spec.loader.exec_module(sys.modules[_name])
+
+import fnmatch  # noqa: E402
+import re  # noqa: E402
 import agent_policy  # noqa: E402
-from _common import decide, is_secret_read, pre_tool_decision, run, subagent_ask_denied  # noqa: E402
+from _common import decide, in_harness, is_secret_read, pre_tool_decision, run, subagent_ask_denied  # noqa: E402
 
 HOOK = "edit-guard"
-CLAUDE_DIR = os.path.realpath(os.path.expanduser("~/.claude"))
-# Resolved like the edited path is, so ~/.claude/hooks -> <dotfiles>/claude/hooks still matches.
-HARNESS_SETTINGS = os.path.realpath(os.path.join(CLAUDE_DIR, "settings.json"))
-HARNESS_HOOKS = os.path.realpath(os.path.join(CLAUDE_DIR, "hooks"))
 
 LINT_CONFIGS = [
     "rustfmt.toml", ".rustfmt.toml", "clippy.toml", ".clippy.toml", "deny.toml",
@@ -142,6 +156,9 @@ def main(payload):
         flag("agent-policy", "`%s` keeps scratch files under `~/.cache/claude-scratch/`, not `/tmp` or `/private/`." % agent)
     if agent in agent_policy.WRITE_NEW_ONLY and payload.get("tool_name") == "Write" and os.path.exists(full):
         flag("agent-policy", "`%s` only creates files: `%s` already exists and the source under review stays as found." % (agent, name), "deny")
+    # Before the creation exit: a new file beside the hooks is a change to the harness too.
+    if in_harness(full):
+        flag("harness", "This changes the Claude Code harness (its settings, a guard hook, or a new file beside the hooks).")
     if not os.path.exists(full):
         return answer()  # first-time creation is otherwise fine
     old, new = changed_text(tool_input)
@@ -165,9 +182,6 @@ def main(payload):
         fnmatch.fnmatch(full, os.path.expanduser(g)) for g in extra
     ):
         flag("prod-config", "`%s` looks like production, live, or risk-limit config. Never change risk parameters or production config without the user's explicit go-ahead." % name)
-
-    if full == HARNESS_SETTINGS or full.startswith(HARNESS_HOOKS + os.sep):
-        flag("harness", "This edits the Claude Code harness (settings or guard hooks).")
 
     root = os.path.realpath(cwd)
     rel = os.path.relpath(full, root) if full.startswith(root + os.sep) else full

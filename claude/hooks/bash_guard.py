@@ -31,7 +31,24 @@ Checks (ids for CLAUDE_HOOKS_DISABLE, prefixed `bash-guard:`):
                      sent to a dev host are checked again for remote hops only
   push-protected ask a plain `git push` to a protected branch (no merge into a shared branch)
   amend        ask   `git commit --amend`: a new commit is the default
-  secret-read  deny  `cat`/`grep`/... of a `.env`, private key or keypair file
+  secret-read  deny  `cat`/`grep`/... of a `.env`, private key or keypair file, by name, on
+                     standard input, behind `-f`, or through an `--include`/`-g` glob that
+                     asks for one. A grep pattern or a sed or awk script is not a file
+  harness      ask   a shell write to the live harness, by the plain ways to write a file:
+                     a redirect, `tee`, `sed -i` and the other editors in place, a copy or
+                     a move onto it, `rm`, `chmod`, a download or an archive unpacked onto
+                     it, a git checkout of its path, inline interpreter code that names it
+                     and writes. The harness is ~/.claude/settings.json, the hooks'
+                     directory behind ~/.claude/hooks with the settings.json beside it, and
+                     ~/.claude/local/hooks; a worktree or another clone is not. Reading a
+                     hook, running one and running its tests are not writes. Not seen:
+                     a here-document, a here-string or a script file that does the writing;
+                     a pipe into a shell, an interpreter or `xargs`; a wrapper that takes a
+                     command string (`su -c`, `tmux`, `env -S`); a writer not named in
+                     `check_harness` (`find -delete`, `python3 -m json.tool in out`, `uniq
+                     in out`, sed's `w` command); a path held in a variable, computed, or
+                     spelled with braces; a patch that names its paths inside (`git apply`);
+                     a git operation on the whole tree
   devbox       deny  the dev-box launcher API by any client but `devbox.py`
   broadcast    ask   `cast send`, `forge script|create --broadcast`, `solana program deploy`,
                      `anchor deploy` unless the RPC is local; deny for agents that never broadcast
@@ -41,23 +58,41 @@ Checks (ids for CLAUDE_HOOKS_DISABLE, prefixed `bash-guard:`):
   agent-host   ask   reboot, `sysctl` writes and `grubby` changes from the host agents
 """
 
-import fnmatch
 import os
-import re
-import shlex
-import subprocess
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# A hook loads its sibling modules by file, and takes its own directory off the
+# import path: nothing dropped beside the hooks, or put earlier on the path,
+# stands in for a module one of them imports.
+# Resolved on both sides: ~/.claude/hooks is a link, and Python puts the real directory on the path.
+_HERE = os.path.dirname(os.path.realpath(__file__))
+if __name__ == "__main__":
+    sys.path[:] = [p for p in sys.path if os.path.realpath(p or os.curdir) != _HERE]
+import importlib.util  # noqa: E402
+
+for _name in ("_common", "agent_policy"):
+    if _name not in sys.modules:
+        _spec = importlib.util.spec_from_file_location(_name, os.path.join(_HERE, _name + ".py"))
+        sys.modules[_name] = importlib.util.module_from_spec(_spec)
+        _spec.loader.exec_module(sys.modules[_name])
+
+import fnmatch  # noqa: E402
+import glob  # noqa: E402
+import re  # noqa: E402
+import shlex  # noqa: E402
+import subprocess  # noqa: E402
 import agent_policy  # noqa: E402
-from _common import decide, enabled, is_secret_read, pre_tool_decision, run, subagent_ask_denied  # noqa: E402
+from _common import (  # noqa: E402
+    decide, enabled, harness_files, holds_harness, in_harness, is_secret_read, pre_tool_decision, run, subagent_ask_denied,
+)
 
 HOOK = "bash-guard"
 HOME = os.path.realpath(os.path.expanduser("~"))
 PROTECTED_BRANCHES = {"main", "master"} | {
     b.strip() for b in os.environ.get("CLAUDE_PROTECTED_BRANCHES", "").split(",") if b.strip()
 }
-WRAPPERS = {"sudo", "command", "exec", "builtin", "time", "nice", "env", "stdbuf", "caffeinate", "noglob", "nohup"}
+WRAPPERS = {"sudo", "command", "exec", "builtin", "time", "nice", "env", "stdbuf", "caffeinate", "noglob", "nohup",
+            "ionice", "doas", "busybox", "setsid", "chronic", "unbuffer"}
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 SYSTEM_DIRS = {
     "/usr", "/etc", "/var", "/bin", "/sbin", "/lib", "/opt", "/System", "/Library",
@@ -140,27 +175,49 @@ def tokenize(cmd):
         return re.sub(r"[;&|()]", " ; ", cmd).split()
 
 
+# The descriptor of `2>` or `3<`: digits with the operator right behind them. Only the raw text shows
+# that they touch, so `head -n 10 > f` keeps its 10.
+FD_NUMBER = re.compile(r"(?:(?<=\s)|^)\d{1,2}(?=[<>])")
+OPERATOR = re.compile(r"\|\||&&|;;|\|&|&>>|&>|>>|>\||>&|<<<|<<-|<<|<&|<>|>|<|[;&|()]")
+
+
+def split_commands(cmd):
+    """One (argv, write targets, read targets) triple per simple command.
+
+    Redirections are taken out of argv with their descriptors, so the last
+    word of argv is the command's own. Their targets are kept beside it:
+    `: > file` changes a file and `cat < file` prints one with no argument
+    naming it. `>&2` and `2>&1` name no file.
+    """
+    segments, cur, writes, reads, pending = [], [], [], [], None
+    for tok in tokenize(FD_NUMBER.sub("", cmd)):
+        ops = OPERATOR.findall(tok) if tok and all(c in ";&|()<>" for c in tok) else []
+        if not ops or "".join(ops) != tok:
+            if pending is not None:
+                kind, dup = pending
+                pending = None
+                if kind and not (dup and (tok.isdigit() or tok == "-")):
+                    (writes if kind == "w" else reads).append(tok)
+            elif tok != "$":
+                cur.append(tok)
+            continue
+        for op in ops:  # shlex hands over a run of operators as one token: `;>`, `&&>`
+            if "<" in op or ">" in op:
+                # The operator's target follows: a file to write, a file to read, or a here-document's word.
+                pending = ("w" if ">" in op else "" if op.startswith("<<") else "r", op.endswith("&"))
+                continue
+            pending = None
+            if cur or writes or reads:
+                segments.append((cur, writes, reads))
+            cur, writes, reads = [], [], []
+    if cur or writes or reads:
+        segments.append((cur, writes, reads))
+    return segments
+
+
 def split_simple_commands(cmd):
     """Yield argv lists for each simple command, redirections removed."""
-    segments, cur, skip_next = [], [], False
-    for tok in tokenize(cmd):
-        if skip_next:
-            skip_next = False
-            continue
-        if tok and all(c in ";&|()" for c in tok):
-            if cur:
-                segments.append(cur)
-            cur = []
-            continue
-        if tok and all(c in "<>&" for c in tok):
-            skip_next = True  # redirection operator and its target
-            continue
-        if tok == "$":
-            continue
-        cur.append(tok)
-    if cur:
-        segments.append(cur)
-    return segments
+    return [argv for argv, _, _ in split_commands(cmd) if argv]
 
 
 def unwrap(argv, findings):
@@ -189,7 +246,7 @@ def unwrap(argv, findings):
                 opt = argv.pop(0)
                 if ENV_ASSIGN.match(opt):
                     take_assign(opt)
-                elif head in ("sudo", "nice") and opt in ("-u", "-g", "-n") and argv:
+                elif head in ("sudo", "nice", "ionice", "doas") and opt in ("-u", "-g", "-n", "-c", "-p") and argv:
                     argv.pop(0)
             continue
         if head == "timeout":
@@ -762,8 +819,8 @@ def check_commit_secrets(args, repo, ctx, findings):
 # --------------------------------------------------------------------------
 # Secrets on screen, the dev-box launcher, chain broadcasts, per-agent rules
 
-READ_HEADS = {"cat", "head", "tail", "less", "more", "bat", "grep", "egrep", "fgrep", "rg", "sed", "awk", "strings",
-              "xxd", "od", "hexdump", "base64", "cut", "sort", "nl", "tac"}
+READ_HEADS = {"cat", "head", "tail", "less", "more", "bat", "grep", "egrep", "fgrep", "zgrep", "rg", "sed", "awk", "gawk",
+              "mawk", "nawk", "strings", "xxd", "od", "hexdump", "base64", "cut", "sort", "nl", "tac"}
 DEVBOX_API = "api/workstations"
 # Commands that only carry or search text: a commit message or a grep for the path is not a call.
 DEVBOX_TEXT_HEADS = {"git", "gh", "echo", "printf", "grep", "egrep", "fgrep", "rg", "sed", "awk", "cat", "ls", "find"}
@@ -771,14 +828,310 @@ LOCAL_RPC = re.compile(r"(?i)^(https?://|wss?://)?(localhost|127\.0\.0\.1|0\.0\.
 RPC_OPTS = ("--rpc-url", "-r", "--fork-url", "--url", "-u", "--provider.cluster")
 
 
-def check_secret_read(head, argv, ctx, findings):
+# Readers whose first operand is a pattern or a script, not a file, unless one
+# of these options carried it. A word that is not a file must not be read as one:
+# `grep 'alert.key' src` names no key file.
+PATTERN_OPTS = {
+    "grep": {"-e", "-f", "--regexp", "--file"},
+    "rg": {"-e", "-f", "--regexp", "--file"},
+    "sed": {"-e", "-f", "--expression", "--file"},
+    "awk": {"-f", "-e", "--file", "--source"},
+}
+# Of those, the ones whose value is itself a file the command reads.
+FILE_OPTS = {"-f", "--file"}
+# Their options that take the next word as a value, which is never a file to print.
+VALUE_OPTS = {
+    "grep": PATTERN_OPTS["grep"] | {
+        "-m", "-A", "-B", "-C", "-d", "-D", "--max-count", "--after-context", "--before-context", "--context",
+        "--include", "--exclude", "--exclude-dir", "--exclude-from", "--label", "--group-separator", "--binary-files",
+        "--devices", "--directories",
+    },
+    "rg": PATTERN_OPTS["rg"] | {
+        "-g", "-t", "-T", "-m", "-A", "-B", "-C", "-j", "-M", "-r", "-E", "-d", "--glob", "--iglob", "--type", "--type-not",
+        "--max-count", "--after-context", "--before-context", "--context", "--threads", "--max-columns", "--replace",
+        "--encoding", "--max-depth", "--maxdepth", "--max-filesize", "--sort", "--sortr", "--color", "--colors", "--pre",
+        "--pre-glob", "--engine", "--ignore-file", "--type-add", "--type-clear", "--path-separator", "--context-separator",
+        "--dfa-size-limit", "--regex-size-limit", "--hyperlink-format", "--field-context-separator",
+        "--field-match-separator", "--hostname-bin", "--generate",
+    },
+    "sed": PATTERN_OPTS["sed"] | {"-l", "--line-length"},
+    "awk": PATTERN_OPTS["awk"] | {"-F", "-v", "-i", "-l", "--field-separator", "--assign", "--include", "--load"},
+}
+ALIASES = {"egrep": "grep", "fgrep": "grep", "zgrep": "grep", "gawk": "awk", "mawk": "awk", "nawk": "awk"}
+# Globs that narrow a recursive search to files: one that asks for a secrets file reads it.
+INCLUDE_OPTS = {"grep": {"--include"}, "rg": {"-g", "--glob", "--iglob"}}
+SECRET_SAMPLES = (".env", ".env.local", "id_rsa", "id_ed25519", "x.key")
+# A glob that takes these in as well (`*`, `.*`) narrows nothing: it is no request for a secrets file.
+ORDINARY_SAMPLES = ("main.rs", "README.md", "config.yaml", "notes.txt", ".gitignore")
+
+
+def secret_glob(glob_word, fold=False):
+    """True when an include glob asks for secrets files in particular."""
+    name = glob_word.rsplit("/", 1)[-1]
+    if fold:
+        name = name.lower()
+    if not name or glob_word.startswith("!"):
+        return False
+    if is_secret_read(name):
+        return True
+    return any(fnmatch.fnmatch(s, name) for s in SECRET_SAMPLES) and not any(fnmatch.fnmatch(s, name) for s in ORDINARY_SAMPLES)
+
+
+def read_operands(head, argv):
+    """The words of a reader's command line that name files it reads, and the
+    include globs it was given as (glob, case-insensitive) pairs."""
+    key = ALIASES.get(head, head)
+    values, patterns, includes = VALUE_OPTS.get(key, set()), PATTERN_OPTS.get(key, set()), INCLUDE_OPTS.get(key, set())
+    files, globs, pattern_given, take, literal = [], [], key not in PATTERN_OPTS, None, False
+
+    def value(opt, word):
+        if opt in includes:
+            globs.append((word, opt == "--iglob"))
+        elif opt == "--type-add":  # `name:glob,glob`
+            globs.extend((g, False) for g in word.partition(":")[2].split(","))
+        elif opt in FILE_OPTS or (key == "awk" and opt in ("-i", "--include", "-l", "--load")):
+            files.append(word)  # a file the command reads: awk echoes a source line it cannot parse
+
+    for a in argv[1:]:
+        if take is not None:
+            value(take, a)
+            take = None
+        elif literal or not a.startswith("-") or a == "-":
+            if pattern_given:
+                files.append(a)
+            pattern_given = True  # else this word was the pattern or the script
+        elif a == "--":
+            literal = True
+        elif a.startswith("--"):
+            opt, eq, word = a.partition("=")
+            pattern_given = pattern_given or opt in patterns
+            if eq:
+                value(opt, word)
+            elif opt in values:
+                take = opt
+        else:
+            # A cluster: the first letter that takes a value ends it, with the value attached or next.
+            for i, ch in enumerate(a[1:], start=1):
+                opt = "-" + ch
+                if opt in values:
+                    pattern_given = pattern_given or opt in patterns
+                    if a[i + 1:]:
+                        value(opt, a[i + 1:])
+                    else:
+                        take = opt
+                    break
+    return files, globs
+
+
+def check_secret_read(head, argv, reads, ctx, findings):
     if head not in READ_HEADS or ctx.agent in agent_policy.ENV_READ_OK:
         return
-    for a in argv[1:]:
-        if not a.startswith("-") and is_secret_read(a):
-            findings.add(DENY, "secret-read", "`%s %s` would print a secrets file into the transcript. Read the variable"
-                                              " names from `.env.example`, or ask the user for the value you need." % (head, os.path.basename(a)))
-            return
+    files, globs = read_operands(head, argv)
+    hit = next((a for a in files + list(reads) if is_secret_read(a)), None)
+    if hit is None:
+        fold_all = "--glob-case-insensitive" in argv
+        hit = next((g for g, fold in globs if secret_glob(g, fold or fold_all)), None)
+    if hit is not None:
+        findings.add(DENY, "secret-read", "`%s %s` would print a secrets file into the transcript. Read the variable"
+                                          " names from `.env.example`, or ask the user for the value you need." % (head, os.path.basename(hit)))
+
+
+# --------------------------------------------------------------------------
+# The harness's own files
+
+HARNESS_MSG = (
+    "`%s` would change `%s`, part of the Claude Code harness (its settings or a guard hook). A guard changes in a"
+    " pull request the user reads; say what you want changed and why."
+)
+# Commands that change each file they are given.
+HARNESS_WRITERS = {
+    "tee", "rm", "unlink", "shred", "truncate", "chmod", "chown", "chgrp", "touch", "patch",
+    "vi", "vim", "nvim", "ex", "ed", "nano", "emacs",
+}
+# Of those, the ones that take what lies under a directory with it.
+HOLDER_WRITERS = {"rm", "chmod", "chown", "chgrp"}
+# Commands whose last operand, or `-t` value, is where they write.
+COPIERS = {"cp", "mv", "install", "ln", "rsync", "scp"}
+# Options whose value is a file or a directory the command writes into.
+OUTPUT_OPTS = {
+    "dd": ("of",), "curl": ("-o", "--output", "--output-dir"), "wget": ("-O", "--output-document", "-P", "--directory-prefix"),
+    "tar": ("-C", "--directory"), "unzip": ("-d",), "sort": ("-o", "--output"), "patch": ("-d", "--directory", "-o", "--output"),
+}
+SED_INPLACE = re.compile(r"^-[A-Za-z]*i|^--in-place")
+PERL_INPLACE = re.compile(r"^-(?![MmIFxVDC])[A-Za-z0-9]*i")
+GIT_TREE_WRITES = {"checkout", "restore", "clean", "rm"}
+GIT_PATH_WRITES = {"mv", "stash"}
+# Interpreters and the options that carry code inline. The code is opaque: it
+# is a write when it holds something that writes and names a harness path.
+INLINE_OPTS = {"python": ("-c",), "perl": ("-e", "-E"), "ruby": ("-e",), "node": ("-e", "--eval", "-p", "--print"), "php": ("-r",)}
+WRITE_HINT = re.compile(
+    r"open\s*\([^)]*,\s*['\"][rwaxbt+]*[wax+]|['\"]\s*>|>\s*['\"]|\bwrite|unlink|\bremove|\bdelete|rmtree|\brename"
+    r"|replace\s*\(|truncate|chmod|chown|symlink|shutil|os\.system|subprocess|writeFile|appendFile|file_put_contents"
+)
+STRING = re.compile(r"""(['"])((?:(?!\1).)*)\1""")
+
+
+def harness_spellings():
+    """The harness paths as the text of a command would spell them."""
+    dirs, settings = harness_files()
+    out = set()
+    for home in {os.path.realpath(os.path.expanduser("~")), os.path.expanduser("~")}:
+        for p in dirs + settings + [os.path.join(home, ".claude", "hooks"), os.path.join(home, ".claude", "settings.json")]:
+            out.add(p)
+            if p.startswith(home + os.sep):
+                out.update(prefix + p[len(home):] for prefix in ("~", "$HOME", "${HOME}"))
+    return out
+
+
+def code_names_harness(code, cwd):
+    """The harness path a piece of inline code names, by any spelling or as a
+    quoted path that resolves into it, else None."""
+    for s in sorted(harness_spellings(), key=len, reverse=True):
+        if re.search(re.escape(s) + r"(?![\w.-])", code):
+            return s
+    for _, literal in STRING.findall(code):
+        if literal and not any(c.isspace() for c in literal) and ("/" in literal or literal.endswith((".py", ".json"))):
+            try:
+                if in_harness(resolve(cwd, literal)):
+                    return literal
+            except (ValueError, OSError):
+                continue
+    return None
+
+
+def git_paths(argv, ctx):
+    """(base directory, subcommand, arguments) of a git command."""
+    i, repo = 1, ctx.cwd
+    while i < len(argv) and argv[i].startswith("-"):
+        opt, eq, value = argv[i].partition("=")
+        if opt in ("-C", "-c", "--git-dir", "--work-tree", "--namespace") and not eq and i + 1 < len(argv):
+            value = argv[i + 1]
+            i += 1
+        if opt in ("-C", "--work-tree") and value:
+            try:
+                repo = resolve(repo, value)
+            except (ValueError, OSError):
+                pass
+        i += 1
+    if i >= len(argv):
+        return repo, None, []
+    return repo, argv[i], argv[i + 1:]
+
+
+def option_values(argv, names):
+    """The values a command line gives to the named options: `-o X`, `-oX`, `--output X`, `--output=X`, `of=X`."""
+    out = []
+    for i, a in enumerate(argv[1:], start=1):
+        for name in names:
+            if a == name and i + 1 < len(argv):
+                out.append(argv[i + 1])
+            elif name.startswith("--") and a.startswith(name + "="):
+                out.append(a[len(name) + 1:])
+            elif not name.startswith("-") and a.startswith(name + "="):
+                out.append(a[len(name) + 1:])
+            elif len(name) == 2 and name.startswith("-") and a.startswith(name) and len(a) > 2 and not a.startswith("--"):
+                out.append(a[2:])
+            elif len(name) == 2 and name.startswith("-") and short_cluster(a) and a.endswith(name[1]) and i + 1 < len(argv):
+                out.append(argv[i + 1])  # the last letter of a cluster: `curl -so FILE`
+    return out
+
+
+def writes_here(head, argv):
+    """True for a download, an unpacking or a patch that lands in the working directory."""
+    if head == "tar":
+        return "--extract" in argv or "--get" in argv or (len(argv) > 1 and "x" in argv[1].split("=")[0] and not argv[1].startswith("--"))
+    if head == "curl":
+        return any(a in ("--remote-name", "--remote-name-all") or (short_cluster(a) and "O" in a) for a in argv[1:])
+    return head in ("unzip", "patch", "wget")
+
+
+def check_harness(head, argv, writes, ctx, findings):
+    """Ask before a shell command writes to the live harness: its settings files
+    and the hooks' directories (`_common.harness_files`).
+
+    It knows the plain ways to write a file: a redirect, an editor in place, a
+    copy or a move onto it, a removal or a change of mode, a download or an
+    archive unpacked onto it, a git checkout of its path, and inline
+    interpreter code that names it and writes. Reading a hook, running one and
+    running its tests are not writes. A text check sees no further: a writer
+    not named here, a script file or a here-document that does the writing, a
+    path a command computes, and a git operation on the whole tree pass."""
+
+    def expand(word, base):
+        """The real paths a word names: its own, or those a glob in it matches."""
+        try:
+            path = resolve(base, word)
+            if any(c in word for c in "*?["):
+                return [os.path.realpath(p) for p in glob.glob(path)] or [path]
+            return [path]
+        except (ValueError, OSError):
+            return []
+
+    def named(words, base=None, holders=False):
+        for w in words:
+            if w and any(in_harness(p) or (holders and holds_harness(p)) for p in expand(w, base or ctx.cwd)):
+                return w
+        return None
+
+    target = named(writes)
+    if target is None and argv:
+        key = ALIASES.get(head, head)
+        operands = [a for a in argv[1:] if not a.startswith("-")]
+        if head in COPIERS:
+            dests = option_values(argv, ("-t", "--target-directory"))
+            dests = dests or operands[-1:]
+            sources = [o for o in operands if o not in dests]
+            names = [os.path.basename(s.rstrip("/")) for s in sources]
+            # A copy into a directory lands on <directory>/<name of the source>; `ln -s target` lands in the working directory.
+            landed = [os.path.join(d, n) for d in dests for n in names if n not in ("", ".", "..")]
+            if len(operands) == 1:
+                landed.append(os.path.basename(operands[0].rstrip("/")))
+            # `rsync src/ dest`, `cp -T src dest` and `cp src/. dest` pour the source's contents into the destination itself.
+            pours = any(s.endswith("/.") or (head == "rsync" and s.endswith("/")) for s in sources) or any(
+                a == "--no-target-directory" or (short_cluster(a) and "T" in a) for a in argv[1:])
+            target = named(dests) or named(landed, holders=True) or (named(dests, holders=True) if pours else None)
+            if target is None and (head == "mv" or "--remove-source-files" in argv):
+                target = named(sources, holders=True)
+        elif head == "git":
+            repo, sub, args = git_paths(argv, ctx)
+            paths = args[args.index("--") + 1:] if "--" in args else [a for a in args if not a.startswith("-")]
+            staged_only = any(a in ("--staged", "-S", "--cached") for a in args) and not any(a in ("--worktree", "-W") for a in args)
+            if sub in GIT_TREE_WRITES and not staged_only:
+                target = named(paths, base=repo, holders=True)
+            elif sub in GIT_PATH_WRITES:
+                target = named(paths, base=repo)
+        elif head in HARNESS_WRITERS:
+            if head in ("touch", "truncate"):  # `-r FILE` only reads FILE's times or size
+                skip = set(option_values(argv, ("-r", "--reference")))
+                operands = [o for o in operands if o not in skip]
+            target = named(operands, holders=head in HOLDER_WRITERS)
+        elif (key == "sed" and any(SED_INPLACE.match(a) for a in argv[1:])) or (
+            head in ("perl", "ruby") and any(PERL_INPLACE.match(a) for a in argv[1:])) or (
+            key == "awk" and "inplace" in option_values(argv, ("-i", "--include"))) or (
+            head == "yq" and any(a.startswith("--inplace") or (short_cluster(a) and "i" in a) for a in argv[1:])):
+            target = named(operands)
+        if target is None and head in OUTPUT_OPTS:
+            outputs = option_values(argv, OUTPUT_OPTS[head])
+            target = named(outputs)
+            # Given no place to write, these write into the working directory.
+            if target is None and not outputs and writes_here(head, argv) and in_harness(os.path.realpath(ctx.cwd)):
+                target = os.path.basename(ctx.cwd)
+        # Inline code: opaque, so a write when it holds something that writes and names the harness.
+        flags = INLINE_OPTS.get("python" if re.match(r"^python[0-9.]*$", head) else head, ())
+        for j, a in enumerate(argv[1:], start=1):
+            code = None
+            if a in flags and j + 1 < len(argv):
+                code, rest = argv[j + 1], argv[j + 2:]
+            elif flags and short_cluster(a) and "-" + a[-1] in flags and j + 1 < len(argv):
+                code, rest = argv[j + 1], argv[j + 2:]
+            elif any(len(f) == 2 and a.startswith(f) and len(a) > 2 for f in flags):
+                code, rest = a[2:], argv[j + 1:]
+            if code is not None:
+                if target is None and WRITE_HINT.search(code):
+                    target = code_names_harness(code, ctx.cwd) or named([r for r in rest if not r.startswith("-")])
+                break
+    if target is not None:
+        findings.add(ASK, "harness", HARNESS_MSG % (head or ">", os.path.basename(target.rstrip("/")) or target))
 
 
 def check_devbox(head, argv, findings):
@@ -833,15 +1186,17 @@ def analyze(command, ctx, findings, depth=0, remote_only=False):
     hops onward to other hosts are checked, since its tests and writes run over there."""
     if depth > 3:
         return
-    for raw in split_simple_commands(command):
+    for raw, writes, reads in split_commands(command):
         ctx.depth = depth
         argv, assigns = unwrap(raw, Findings() if remote_only else findings)
+        head = os.path.basename(argv[0]) if argv else ""
+        if not remote_only:
+            check_harness(head, argv, writes, ctx, findings)
         if not argv:
             continue
-        head = os.path.basename(argv[0])
         check_agent_commands(raw, argv, ctx, findings)
         if not remote_only:
-            check_secret_read(head, argv, ctx, findings)
+            check_secret_read(head, argv, reads, ctx, findings)
             check_devbox(head, argv, findings)
             check_broadcast(head, argv, assigns, ctx, findings)
         if head in SHELLS:
@@ -855,7 +1210,7 @@ def analyze(command, ctx, findings, depth=0, remote_only=False):
             check_remote(head, argv, ctx, findings)
         elif remote_only:
             continue
-        elif head == "cd" and len(argv) > 1:
+        elif head in ("cd", "pushd") and len(argv) > 1 and not argv[1].startswith(("-", "+")):
             ctx.cwd = resolve(ctx.cwd, argv[1])
         elif head == "git":
             check_git(argv, ctx, findings)

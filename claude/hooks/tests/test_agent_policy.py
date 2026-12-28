@@ -62,27 +62,46 @@ class GlobalGapsTest(Base):
             self.assertIsNone(self.bash(cmd, enforce=False), cmd)
         self.assertIsNone(self.file("Read", self.touch(".env"), enforce=False))
 
-    def test_plain_push_to_a_protected_branch_asks(self):
-        repo = GitRepo("main")
-        self.assertEqual(self.bash("git push origin main"), "ask")
-        self.assertEqual(self.bash("git push", cwd=repo.dir), "ask")
-        self.assertEqual(self.bash("git push origin HEAD:refs/heads/master"), "ask")
-        self.assertIsNone(self.bash("git push -u origin feat/x"))
-        self.assertEqual(self.bash("git push --force origin main"), "deny")
+    def test_a_secrets_file_is_read_until_the_check_is_named(self):
+        # Reading a `.env` or a key file is logged, never stopped, unless CLAUDE_HOOKS_ENFORCE names the check.
+        self.assertTrue({"bash-guard:secret-read", "edit-guard:secret-read"} <= OBSERVE_BY_DEFAULT)
+        for cmd in ["cat .env", "grep KEY deploy/.env.prod", "head -3 ~/.ssh/id_ed25519", "cat < .env"]:
+            self.assertIsNone(self.bash(cmd, enforce=False), cmd)
+        for name in (".env", ".env.test", "server.key"):
+            self.assertIsNone(self.file("Read", self.touch(name), enforce=False), name)
 
-    def test_amend_asks(self):
-        self.assertEqual(self.bash("git commit --amend --no-edit"), "ask")
-        self.assertIsNone(self.bash("git commit -m 'explain --amend'"))
-
-    def test_secret_files_are_not_read(self):
-        for cmd in ["cat .env", "grep KEY deploy/.env.prod", "cd x && head -3 ~/.ssh/id_ed25519", "bash -c 'tail wallet-keypair.json'"]:
-            self.assertEqual(self.bash(cmd), "deny", cmd)
-        for cmd in ["cat .env.example", "cat id_ed25519.pub", "ls .env", "grep -r dotenv src", "source .env"]:
+    def test_a_pattern_or_a_script_is_not_a_file(self):
+        # With the check switched on. The first is the one line it has logged: the pattern ends in `.key`.
+        for cmd in ["grep 'ALERTS\\|alert.key' crates/monitor/src/lib.rs", "grep -rn id_rsa docs/", "grep -e id_ed25519 -r .",
+                    "rg '\\.env' README.md", "sed -n '/\\.env/p' docs/setup.md", "awk '/id_rsa/' notes.txt",
+                    "rg -g '*.rs' -g '!*.key' secret", "grep -rn foo --include='*.json' .",
+                    # A glob that takes everything in asks for no secrets file: eight such greps ran in one session.
+                    "grep -rn dry_run strategy --include='*'", "grep -rn x --include=* .", "rg -g '.*' x"]:
             self.assertIsNone(self.bash(cmd), cmd)
-        self.assertEqual(self.file("Read", self.touch(".env")), "deny")
-        self.assertEqual(self.file("Read", os.path.join(self.dir, "missing", ".env.local")), "deny")
-        self.assertIsNone(self.file("Read", self.touch(".env.example")))
-        self.assertIsNone(self.file("Read", self.touch("src/main.rs")))
+        for cmd in ["sed -n '1,5p' .env", "awk -F= '/KEY/{print $2}' config/.env.local", "grep -F token wallet-keypair.json",
+                    "grep -e KEY -e TOKEN .env", "grep -rneKEY .env", "grep -r KEY . --include=.env",
+                    "grep -rn SECRET --include '.env*' .", "rg -g '*.key' BEGIN", "rg -g '**/.env*' KEY"]:
+            self.assertEqual(self.bash(cmd), "deny", cmd)
+
+    def test_secret_reads_a_second_reader_found(self):
+        # A glob that names a secrets file, a file an option reads, words after `--`, a file on standard input.
+        for cmd in ["rg -g '.env.production' KEY", "rg -g 'server.key' BEGIN", "grep -rn x --include '*keypair*.json' .",
+                    "rg --iglob '.ENV' KEY", "grep -e x -- -f .env", "awk -f .env /dev/null", "cat < .env",
+                    "rg --type-add 'k:*.key' -tk BEGIN", "rg --type-add 'e:.env' -te KEY", "rg --glob-case-insensitive -g '.ENV' KEY",
+                    "grep KEY < deploy/.env.prod", "zgrep KEY .env", "gawk '{print}' .env", "gawk -i .env 1 /dev/null",
+                    # A reader named with a secrets file is denied whatever it would print, as before.
+                    "grep -q KEY .env", "grep -e -q -e '' .env", "sed -i 's/^PORT=.*/PORT=8080/' .env"]:
+            self.assertEqual(self.bash(cmd), "deny", cmd)
+        # The value of an option is not a file, and a program that is no reader may take a file on standard input.
+        for cmd in ["rg -d 2 .env src", "grep --group-separator xx .env src", "grep -A 3 .env README.md",
+                    "cat .env.example < /dev/null", "some-tool < .env", "timeout 5 grep -rn x src > out.txt",
+                    "rg --type-add 'web:*.html,*.css' -tweb x"]:
+            self.assertIsNone(self.bash(cmd), cmd)
+
+    def test_the_parser_keeps_a_word_that_is_no_descriptor(self):
+        # `5 >` is a word and a redirect, `2>` a descriptor: only the first belongs to the command.
+        for cmd in ["timeout 5 > out.txt gh pr merge 1", "gh pr merge 5 > out.txt", "gh pr merge 1 2>&1", "echo ok;gh pr merge 1"]:
+            self.assertEqual(self.bash(cmd, enforce=False), "deny", cmd)
 
     def test_the_devnet_agent_reads_its_env(self):
         self.assertIsNone(self.bash("cat .env", agent="xlayer-devnet"))
