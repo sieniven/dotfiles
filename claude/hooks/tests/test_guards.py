@@ -219,7 +219,8 @@ class BashGuardTest(unittest.TestCase):
     def harness(self):
         """A home whose ~/.claude/hooks links into a dotfiles checkout, as install.py leaves it,
         and a second clone of that checkout, which is not the harness."""
-        checkout, other = tempfile.mkdtemp(), tempfile.mkdtemp()
+        # Resolved, as the guard resolves the harness: macOS hands out /var/..., a link to /private/var/...
+        checkout, other = os.path.realpath(tempfile.mkdtemp()), os.path.realpath(tempfile.mkdtemp())
         for root in (checkout, other):
             os.makedirs(os.path.join(root, "claude", "hooks"))
             for rel in ("claude/hooks/bash_guard.py", "claude/settings.json"):
