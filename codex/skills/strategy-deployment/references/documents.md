@@ -106,8 +106,8 @@ is a question for the operator, not an edit to make unasked.
 
 | Directory | Runs | Venues | Documents |
 | --- | --- | --- | --- |
-| `strategy-mm-bitget` | strategy-mm-maker, making on Bitget | CryptoStruct sources, Databento | `node.example.yaml`; examples `mock`, `deploy`, `prod`; `no-quote.json`, no `quote-wide.json` |
-| `strategy-mm-mena` | strategy-mm-maker, making on HashKey MENA | CryptoStruct sources, the OKX relay | `node.yaml.prod`, `node.yaml.uat`, `quote-wide.json` |
+| `strategy-mm-bitget` | strategy-market-maker, making on Bitget | CryptoStruct sources, Databento | `node.example.yaml`; examples `mock`, `deploy`, `prod`; `no-quote.json`, no `quote-wide.json` |
+| `strategy-mm-mena` | strategy-market-maker, making on HashKey MENA | CryptoStruct sources, the OKX relay | `node.yaml.prod`, `node.yaml.uat`, `quote-wide.json` |
 | `strategy-mm-apex` | strategy-mm-apex | APEX | `node.example.yaml` only |
 | `strategy-hedge-unwind` | strategy-mm-hedge-unwind's `unwind` node | CryptoStruct (HashKey MENA, OKX), the OKX relay | `node.yaml.prod`, `node.yaml.uat`, its `README.md`; no store |
 
@@ -125,7 +125,7 @@ strategy's own `hedgerctl sync` brings a running node to an edited symbol
 list. Beside the `deploy` and `prod` examples sits `no-quote.json`, and their
 comments say `mm.state` is made from it, but the launcher looks only for
 `quote-wide.json`: there `store-init` makes no state file and `state-reinit`
-refuses. strategy-mm-maker's README says a node with `node.store` that is not
+refuses. strategy-market-maker's README says a node with `node.store` that is not
 a dry run does not boot without `mm.state`; both examples are dry runs.
 `strategy-mm-mena`'s host documents carry the block as `strategy:`,
 each symbol inline under `strategy.symbols`, with their quote-wide windows
@@ -152,7 +152,7 @@ the block; read `quant-trading-apex` before touching it.
 
 ## Quote-wide windows
 
-A strategy-mm-maker node keeps each symbol's quote-wide windows in its state
+A strategy-market-maker node keeps each symbol's quote-wide windows in its state
 file, `mm.state` in `node.store.dir`. `quote-wide.json` beside the document is
 what the file is made from: an object keyed by the symbol's name in the
 document, each holding `quote_wide_utc` alone, which holds all seven days, `mon`

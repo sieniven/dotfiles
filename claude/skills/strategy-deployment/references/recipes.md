@@ -131,7 +131,7 @@ state; `drain` sweeps again in every state.
 
 A maker node that keeps a state file serves `strategy quote_wide` (every
 symbol's windows) and `strategy set_quote_wide '<body>'` (one symbol's whole
-week); the bodies are in strategy-mm-maker's `docs/API.md`.
+week); the bodies are in strategy-market-maker's `docs/API.md`.
 strategy-hedge-unwind's node serves `strategy status`.
 
 ## Repository

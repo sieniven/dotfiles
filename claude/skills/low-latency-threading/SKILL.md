@@ -15,7 +15,7 @@ contract is `systems-benchmarking`. Rust conventions are in
 
 Kernel statements here were read from the kernel tree at v6.8, v6.12, v6.18,
 v7.0 and mainline in November 2026; the desk's runtime from
-`engine-middleware` `4.0.0` and `strategy-mm-maker` `1.4.0`. Where a number
+`engine-middleware` `4.0.0` and `strategy-market-maker` `1.4.0`. Where a number
 is the desk's own measurement it says so, with the host.
 
 ## The duty cycle
@@ -197,7 +197,7 @@ read back), `process_cores` and `isolated_cores`. Its
   reports that as `ok`; `just pinned-tests` runs them and refuses off
   Linux or below four permitted cores. `just quiet-hop` needs only Linux.
 
-`strategy-mm-maker`'s node spawns no thread and nothing in it is async: its
+`strategy-market-maker`'s node spawns no thread and nothing in it is async: its
 `MmStrategy` callbacks run on the engine thread, inside the engine's turn,
 which under `!dedicated` busy-spins alone on its core. Whatever a callback
 does delays every other event, so nothing in one blocks, sleeps, waits on
