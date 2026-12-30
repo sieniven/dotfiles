@@ -53,6 +53,18 @@ would make it known. Then offer the operator the options. Then diagnose.
 
 ## Collecting evidence under the read-only rule
 
+- Reach the host by this machine's own route. Which host is which, and
+  whether it is production, is the machine's `ssh-hosts` skill; the route
+  is `~/.claude/scripts/remote.py HOST 'COMMAND'`, over ssh or AWS SSM as
+  `~/.claude/local/remote-hosts` says (`--list` prints it). On a machine
+  with ssh aliases, `ssh HOST 'COMMAND'` does the same.
+- The bash guard passes a bounded read of configs and logs and asks the
+  user for everything else, a status command such as `ps` or `systemctl
+  status` included. The prompt is the permission: never reshape a command,
+  or put it in a script, to avoid it.
+- Size a log before reading it (`ls -l`): a node at debug level writes
+  gigabytes a day. Take a bounded `tail -n`, or `journalctl` between two
+  times.
 - Pull, do not push: copy logs and configs off the host to a scratch
   directory named for the incident and work on the copies.
 - Filter on the host only with read commands (`grep`, `tail`, `sed -n`,

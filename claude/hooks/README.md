@@ -60,6 +60,7 @@ follows `cd` to decide whether the command runs in a linked worktree, and reads
 | `CLAUDE_GUARD_DIRECT_TESTS=1\|0` | Force the direct-test check on/off (default: on iff `~/.claude/CLAUDE.local.md` mentions `cargo test`). Even when on, it skips linked git worktrees and a target dir redirected under `$HOME` outside the checkout |
 | `CLAUDE_PROTECTED_BRANCHES=a,b` | Extra protected branches besides `main`, `master` |
 | `CLAUDE_SSH_DEV_HOSTS=a,b` | Hosts (ssh aliases or addresses) where `bash-guard:remote` lets anything run. Default: one per line in the untracked `~/.claude/local/ssh-dev-hosts` (`#` comments); none means every host is read-only |
+| `CLAUDE_REMOTE_HOSTS=path` | The machine's host file, one `name ssh\|ssm target [key=value ...]` per line, read by `scripts/remote.py` for its route and by `bash-guard:remote`, which also asks when `xargs`, an interpreter, a here-document fed to one or a script's arguments name a host in it. Default: the untracked `~/.claude/local/remote-hosts`. A script file that names the host inside is not seen |
 | `CLAUDE_PROTECTED_PATHS=glob,...` | Extra files `edit_guard` asks about (fnmatch on the absolute path) |
 | `CLAUDE_HANDOFF_MAX_CHARS` | Cap on handoff text injected at SessionStart (default 8000) |
 | `CLAUDE_HANDOFF_KEEP` / `CLAUDE_HANDOFF_MAX_AGE_DAYS` | Handoff files kept per project (30) / max age of the startup pointer (7 days) |
