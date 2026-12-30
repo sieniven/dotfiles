@@ -439,6 +439,32 @@ class RemoteGuardTest(unittest.TestCase):
                     "rsync -az --delete -e 'ssh -i k' ./ devbox:src/x/", "scp ./a ubuntu@devbox:~/", "ssh devbox"]:
             self.assertIsNone(self.decide(cmd), cmd)
 
+    def test_loops_and_remote_secrets_ask(self):
+        for cmd in ["for h in prod uat; do ssh $h 'touch x'; done", "if true; then ssh prod 'rm x'; fi",
+                    "ssh prod 'cat ~/app/.env'", "ssh prod 'tail -n 5 < .env'", "ssh prod 'cat ~/.ssh/config'",
+                    "scp prod:app/.env .", "rsync --rsync-path='touch x; rsync' prod:/x .",
+                    "ssh prod 'journalctl -n 5 --cursor-file=/tmp/c'"]:
+            self.assertEqual(self.decide(cmd), "ask", cmd)
+        self.assertIsNone(self.decide("for h in prod uat; do ssh $h 'cat /etc/hostname'; done"))
+        self.assertIsNone(self.decide("ssh prod 'cat ~/app/.env.example'"))
+
+    def test_read_only_hosts_ask_when_named_indirectly(self):
+        hosts = os.path.join(self.home, "remote-hosts")
+        with open(hosts, "w") as fh:
+            fh.write("# hosts\nprod ssm i-0abc region=x ip=10.0.0.5  # live\n")
+        e = {"CLAUDE_REMOTE_HOSTS": hosts}
+        for cmd in ["xargs -I{} ssh prod 'rm {}' < l", "bash x.sh prod", "./deploy.sh ubuntu@10.0.0.5",
+                    "python3 -c \"import subprocess; subprocess.run(['ssh', 'prod', 'touch x'])\"",
+                    "python3 - <<'E'\nrun(['ssh', 'prod', 'touch x'])\nE", "bash -c 'xargs ssh prod rm < l'",
+                    "find . -exec scp {} prod:/srv ;", "ssm_read.sh i-0abc root < x.sh",
+                    "~/.claude/scripts/remote.py prod 'touch x'", "python3 ~/.claude/scripts/remote.py prod 'ls; reboot'",
+                    "remote.py --root prod 'cat /var/log/x'", "remote.py prod 'cat app/.env'"]:
+            self.assertEqual(self.decide(cmd, env=e), "ask", cmd)
+        for cmd in ["ssh prod 'cat /etc/hostname'", "~/.claude/scripts/remote.py prod 'tail -n 50 app.log'", "remote.py --list",
+                    "remote.py devbox 'touch x'", "grep prod ~/.ssh/config", "git commit -m 'fix prod'", "bash x.sh prod-old",
+                    "bash x.sh 10.0.0.50", "bash -c \"ssh prod 'ls'\"", "cat > notes.md <<'E'\nprod is live\nE"]:
+            self.assertIsNone(self.decide(cmd, env=e), cmd)
+
     def test_dev_hosts_from_local_file(self):
         e = {"CLAUDE_SSH_DEV_HOSTS": ""}
         self.assertEqual(self.decide("ssh devbox reboot", env=e), "ask")

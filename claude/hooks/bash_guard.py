@@ -28,7 +28,11 @@ Checks (ids for CLAUDE_HOOKS_DISABLE, prefixed `bash-guard:`):
                      the remote command only reads configs and logs (cat, tail, grep,
                      ls, bounded journalctl, ... with no file redirect) or the copy
                      only pulls from the host; agent forwarding to them too. Commands
-                     sent to a dev host are checked again for remote hops only
+                     sent to a dev host are checked again for remote hops only.
+                     `remote.py HOST 'COMMAND'` is judged as ssh is. A host in the machine's
+                     ~/.claude/local/remote-hosts asks as well when anything but ssh, a copy
+                     or a plain text command names it: `xargs`, an interpreter, a script.
+                     Not seen: a script file that names the host inside
   push-protected ask a plain `git push` to a protected branch (no merge into a shared branch)
   amend        ask   `git commit --amend`: a new commit is the default
   secret-read  deny  `cat`/`grep`/... of a `.env`, private key or keypair file, by name, on
@@ -93,6 +97,8 @@ PROTECTED_BRANCHES = {"main", "master"} | {
 }
 WRAPPERS = {"sudo", "command", "exec", "builtin", "time", "nice", "env", "stdbuf", "caffeinate", "noglob", "nohup",
             "ionice", "doas", "busybox", "setsid", "chronic", "unbuffer"}
+# Words that stand before a command: `for h in a b; do ssh $h ...`.
+SHELL_KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{"}
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 SYSTEM_DIRS = {
     "/usr", "/etc", "/var", "/bin", "/sbin", "/lib", "/opt", "/System", "/Library",
@@ -231,6 +237,9 @@ def unwrap(argv, findings):
     while argv:
         if ENV_ASSIGN.match(argv[0]):
             take_assign(argv.pop(0))
+            continue
+        if argv[0] in SHELL_KEYWORDS:
+            argv.pop(0)
             continue
         head = os.path.basename(argv[0])
         if head == "nohup":
@@ -558,7 +567,7 @@ SSH_ARG_OPTS = set("BbcDEeFIiJLlmOopQRSWw")
 REMOTE_READ_HEADS = {"cat", "tail", "head", "grep", "egrep", "fgrep", "zgrep", "zcat", "ls", "stat", "wc",
                      "journalctl", "cd", "true", "echo", "cut", "uname"}
 JOURNAL_WRITES = ("--rotate", "--flush", "--sync", "--relinquish-var", "--smart-relinquish-var",
-                  "--setup-keys", "--update-catalog", "--vacuum-")
+                  "--setup-keys", "--update-catalog", "--vacuum-", "--cursor-file")
 REMOTE_ALWAYS_OK = {"github.com", "gitlab.com", "bitbucket.org"}
 REMOTE_MSG = (
     "`%s` on `%s` is not a read of configs or logs. Every host but this machine's dev hosts"
@@ -577,6 +586,81 @@ def remote_dev_hosts():
             return {l.split("#", 1)[0].strip() for l in fh if l.split("#", 1)[0].strip()}
     except OSError:
         return set()
+
+
+def remote_named_hosts():
+    """Every name, target and `ip=` in the machine's host file (scripts/remote.py): CLAUDE_REMOTE_HOSTS, else
+    ~/.claude/local/remote-hosts."""
+    path = os.environ.get("CLAUDE_REMOTE_HOSTS") or os.path.join(HOME, ".claude", "local", "remote-hosts")
+    names = set()
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                words = line.split("#", 1)[0].split()
+                names.update(words[:1] + words[2:3] + [w[3:] for w in words[3:] if w.startswith("ip=")])
+    except OSError:
+        pass
+    return names
+
+
+def names_read_only_host(text):
+    """The read-only host that `text` names as a whole word, or None."""
+    for host in sorted(remote_named_hosts() - remote_dev_hosts()):
+        if re.search(r"(?<![\w.-])%s(?![\w-]|\.\w)" % re.escape(host), text):
+            return host
+    return None
+
+
+# Commands that may name a host without reaching it, and those check_remote judges.
+HOST_TEXT_HEADS = {"git", "gh", "echo", "printf", "grep", "egrep", "fgrep", "rg", "sed", "awk", "cat", "head", "tail",
+                   "ls", "wc", "diff", "jq", "cd", "test", "[", "for", "case", "ssh-keygen", "ssh-keyscan"}
+HOST_JUDGED_HEADS = {"ssh", "scp", "rsync", "sftp", "mosh", "ssh-copy-id", "eval"}
+INTERPRETERS = re.compile(r"^(python|perl|ruby|node|php|osascript|expect)[0-9.]*$")
+
+
+def check_named_host(raw, head, argv, findings):
+    """A command this guard cannot read into, naming a host that must never change unasked."""
+    if head in HOST_TEXT_HEADS or head in HOST_JUDGED_HEADS:
+        return
+    if head in SHELLS and any(a == "-c" or (short_cluster(a) and "c" in a) for a in argv[1:-1]):
+        return  # analyze reads the command string itself
+    host = names_read_only_host(" ".join(raw))
+    if host:
+        findings.add(ASK, "remote", REMOTE_MSG % (" ".join(raw)[:120], host, ", ".join(sorted(remote_dev_hosts())) or "none set"))
+
+
+def check_heredoc_host(command, findings):
+    """A here-document fed to a shell or an interpreter, naming such a host."""
+    if not HEREDOC.search(command):
+        return
+    host = names_read_only_host(command)
+    if host and not names_read_only_host(strip_heredocs(command)):
+        for raw in split_simple_commands(command):
+            argv, _ = unwrap(raw, Findings())
+            head = os.path.basename(argv[0]) if argv else ""
+            if head in SHELLS or INTERPRETERS.match(head):
+                findings.add(ASK, "remote", REMOTE_MSG % ("%s with a here-document" % head, host, ", ".join(sorted(remote_dev_hosts())) or "none set"))
+                return
+
+
+def remote_secret_path(path):
+    """A `.env`, a key file, or anything under `.ssh`, on another host."""
+    name = os.path.basename(path)
+    return is_secret_file(path) or "/.ssh/" in "/" + path + "/" or (
+        name.startswith(".env") and not name.startswith((".env.example", ".env.sample", ".env.template")))
+
+
+def remote_reads_secret(cmd):
+    return any(remote_secret_path(w) for w in tokenize(cmd))
+
+
+def check_remote_script(argv, ctx, findings):
+    """scripts/remote.py HOST 'COMMAND', judged as `ssh HOST 'COMMAND'` is; --root always asks."""
+    args = argv[1:]
+    if args[:1] == ["--root"]:
+        findings.add(ASK, "remote", REMOTE_MSG % (" ".join(args)[:120], (args + ["", ""])[1], "as root"))
+    elif len(args) >= 2 and not args[0].startswith("-"):
+        check_ssh(["ssh"] + args, ctx, findings, remote_dev_hosts())
 
 
 def remote_host(dest):
@@ -652,6 +736,8 @@ def check_ssh(argv, ctx, findings, dev):
         findings.add(ASK, "remote", REMOTE_MSG % ("ssh (%s)" % what, host, dev_list))
     elif not remote_command_is_read(remote):
         findings.add(ASK, "remote", REMOTE_MSG % (remote[:120], host, dev_list))
+    elif remote_reads_secret(remote):
+        findings.add(ASK, "remote", "`%s` on `%s` would print a secrets file into the transcript." % (remote[:120], host))
 
 
 def remote_operand(arg):
@@ -685,6 +771,15 @@ def check_copy(head, argv, findings, dev):
     dest_host = remote_operand(dest)
     if dest_host and not remote_exempt(dest_host, dev):
         findings.add(ASK, "remote", REMOTE_MSG % ("%s to %s" % (head, dest), dest_host, ", ".join(sorted(dev)) or "none set"))
+    for s in sources:
+        host = remote_operand(s)
+        if not host or remote_exempt(host, dev):
+            continue
+        path = s.split(":", 1)[1]
+        if remote_secret_path(path):
+            findings.add(ASK, "remote", "`%s %s` would copy a secrets file off `%s`." % (head, s, host))
+        if head == "rsync" and any(a in ("-M", "--remote-option") or a.startswith(("--rsync-path", "--remote-option=", "-M-")) for a in args):
+            findings.add(ASK, "remote", REMOTE_MSG % ("rsync with a remote command or option", host, ", ".join(sorted(dev)) or "none set"))
     if head == "rsync" and "--remove-source-files" in args:
         for s in sources:
             host = remote_operand(s)
@@ -1195,6 +1290,12 @@ def analyze(command, ctx, findings, depth=0, remote_only=False):
         if not argv:
             continue
         check_agent_commands(raw, argv, ctx, findings)
+        if enabled(HOOK + ":remote"):
+            words = argv[1:] if INTERPRETERS.match(head) and len(argv) > 1 else argv
+            if os.path.basename(words[0]) == "remote.py":
+                check_remote_script(words, ctx, findings)
+            else:
+                check_named_host(raw, head, argv, findings)
         if not remote_only:
             check_secret_read(head, argv, reads, ctx, findings)
             check_devbox(head, argv, findings)
@@ -1234,6 +1335,8 @@ def main(payload):
         return
     findings = Findings()
     analyze(command, Ctx(payload.get("cwd"), agent_policy.agent_of(payload)), findings)
+    if enabled(HOOK + ":remote"):
+        check_heredoc_host(command, findings)
     findings.emit(payload)
 
 
