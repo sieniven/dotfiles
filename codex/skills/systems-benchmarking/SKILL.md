@@ -84,7 +84,7 @@ Where the runner above does not apply, the repos' own recipes run benches.
   re-records the baseline and is never a side effect of another task.
   `docs/BENCHMARKS.md` holds the recorded numbers with their machine, and
   `crates/tests/baselines/budget.json` the design budgets.
-- strategy-mm-maker: the one bench is `crates/strategy/benches/turn.rs`, a
+- strategy-market-maker: the one bench is `crates/strategy/benches/turn.rs`, a
   turn of the node timed through a real engine under `pgd-tests`' test
   clock; a new bench goes beside it. `just bench` runs it, `just bench-check`
   compiles every bench. There is no wall-clock gate and no committed

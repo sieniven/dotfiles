@@ -21,7 +21,7 @@ working tree as it stands.
     repo_copies.py --skip-reason       print why a check would be skipped
 
 Repositories, by default beside the harness checkout (the parent of `claude/`):
-../engine/engine-middleware, ../strategy/strategy-mm-maker,
+../engine/engine-middleware, ../strategy/strategy-market-maker,
 ../strategy/strategy-deployment. `CLAUDE_REPO_COPIES` (paths joined with the
 OS path separator) replaces them; `--repo` (repeatable) replaces both. A
 repository is named by its directory, and that name is the lock key.
@@ -49,7 +49,7 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
-DEFAULT_REPOS = ("engine/engine-middleware", "strategy/strategy-mm-maker", "strategy/strategy-deployment")
+DEFAULT_REPOS = ("engine/engine-middleware", "strategy/strategy-market-maker", "strategy/strategy-deployment")
 DIRS = (".claude/skills", ".claude/agents", ".claude/rules")
 LOCK = os.path.join("claude", "repo-copies.lock.json")
 

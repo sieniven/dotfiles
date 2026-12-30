@@ -200,7 +200,7 @@ working set.
   reports the same-thread push and pop beside it as a floor, since on one
   core both index lines stay exclusive.
 
-`strategy-mm-maker` at `1.4.0` runs on the engine's one thread, so no line
+`strategy-market-maker` at `1.4.0` runs on the engine's one thread, so no line
 in its crates is written by two threads: the padding rules bind the
 middleware, not it. What applies there is the layout for the thread that
 owns the data and the working set one event touches:

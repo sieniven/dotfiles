@@ -33,7 +33,7 @@ test-file schema, client snippets and the primary references are in
   `page!` macros key their dedupe window on the call site, so each alert
   condition needs its own line. The engine's own series are the
   middleware's, never redefined in a strategy repo.
-- strategy-mm-maker's node publishes its `pgd_custom_*` series from
+- strategy-market-maker's node publishes its `pgd_custom_*` series from
   `crates/strategy/src/observe/`; its own dashboard (`deploy/grafana/mm.json`,
   uid `mm`), scrape config and provisioning live under `deploy/`, and
   `just dashboard` brings them up. Its `monitor/` is a Rust workspace of its

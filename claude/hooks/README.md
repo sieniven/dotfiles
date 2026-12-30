@@ -143,7 +143,7 @@ dry run by default, `--apply` to act, `--settings` to replace a differing
 not provide, and never overwrites an existing `CLAUDE.local.md`.
 
 `../scripts/repo_copies.py` finds drift between this harness and the skills,
-agents and rules that `engine-middleware`, `strategy-mm-maker` and
+agents and rules that `engine-middleware`, `strategy-market-maker` and
 `strategy-deployment` commit under `.claude/`, which a personal skill of the
 same name shadows. It compares each repository's copy at a git ref
 (`origin/main`), never its working tree, and a reviewed difference is recorded

@@ -129,7 +129,7 @@ normalised to USDT, rounded at order send. Monitors codegen from
 `MetricSpec`. The replacement is `engine-middleware`, whose `docs/STRATEGY.md`
 copies the callback names so a port is a transcription with four
 differences: fills as deltas, integer ticks and lots, `Option` for absence,
-positions derived from own fills. strategy-mm-maker is its own market maker on
+positions derived from own fills. strategy-market-maker is its own market maker on
 engine-middleware, not that bot's port. The full facts, gaps and the porting
 table are in
 [references/legacy-python-stack.md](references/legacy-python-stack.md).
