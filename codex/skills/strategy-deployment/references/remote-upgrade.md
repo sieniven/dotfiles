@@ -18,8 +18,7 @@ binaries and checkout are, and which strategy runs there is the machine's
 - [Read the host](#read-the-host)
 - [Send](#send)
 - [Put in place](#put-in-place)
-- [Compare the live node with the
-  document](#compare-the-live-node-with-the-document)
+- [Compare the live node with the document](#compare-the-live-node-with-the-document)
 - [Restart](#restart)
 - [Read back](#read-back)
 - [Roll back](#roll-back)
@@ -156,7 +155,7 @@ for f in $(git diff --name-only --no-renames --diff-filter=A HEAD origin/main); 
   [ ! -e "$f" ] || stop "$f is in the way"
 done
 
-cp -p $D $D.<old>; git restore -- $D
+cp -p $D $D.<old>; git restore --source=HEAD --staged --worktree -- $D
 git merge --ff-only origin/main | tail -n 1
 install -m 755 $U/x/node-v<new> $B/node-v<new>
 ln -s node-v<new> $B/node.new && mv -T $B/node.new $B/node
@@ -197,12 +196,22 @@ drops what was set over the control server, and nothing warns of it. The result
 goes to the user, and `term` waits for their answer to each difference. If a
 reply cannot be read or `live_diff.py` exits 2, stop there and say so. Four
 replies and the kill switches in one session, each packed so the terminal cannot
-wrap or cut it, `<port>` the document's `node.metrics.exporter`:
+wrap or cut it, `<port>` the document's `node.metrics.exporter`. They are set
+against `document.yaml` and `quote-wide.json`, the files the next launch will
+read:
+
+- new configuration: `git show origin/main:strategy/<s>/<document>`, and
+  `quote-wide.json` beside it;
+- a plain restart: the files on the host, whose checkout may be behind or hold
+  an edit of its own;
+- a rollback: the host's `$D.<old>`, and its `quote-wide.json`.
 
 ```sh
+host_file() {  # HOST PATH, under ~/strategy-deployment
+  ~/.claude/scripts/remote.py "$1" "echo \"@@\$(gzip -c ~/strategy-deployment/$2 | base64 -w0)@@\"" | tr -d '\r\n' | grep -oP '@@\K[A-Za-z0-9+/=]+(?=@@)' | base64 -d | gunzip
+}
+host_file HOST strategy/<s>/<document> > <dir>/document.yaml
 ~/.claude/scripts/remote.py HOST 'cd ~/strategy-deployment; for m in config status quote_wide positions; do echo "@@$m"; just control <s> strategy $m | gzip -c | base64 -w0; echo; done; echo "@@kill"; curl -fsS --max-time 5 127.0.0.1:<port>/metrics | grep ^pgd_risk_kill_switch | gzip -c | base64 -w0; echo; echo "@@end"' > <dir>/before.raw
-git -C <strategy-deployment> show origin/main:strategy/<s>/<document> > <dir>/document.yaml
-git -C <strategy-deployment> show origin/main:strategy/<s>/quote-wide.json > <dir>/quote-wide.json
 ~/.agents/skills/strategy-deployment/scripts/live_diff.py <dir>/before.raw <dir>/document.yaml --quote-wide <dir>/quote-wide.json
 ```
 
@@ -214,11 +223,11 @@ That shows an `engine:` or `node:` change, and which `unstated` line is a key
 the document dropped rather than a default:
 
 ```sh
-git -C <strategy-deployment> diff <booted commit>..origin/main -- strategy/<s>/<document>
+git -C <strategy-deployment> show <booted commit>:strategy/<s>/<document> | diff - <dir>/document.yaml
 ```
 
 `live_diff.py` knows strategy-market-maker's replies. For another strategy make
-the same compare by hand: its own read methods, and that `git diff`. Where the
+the same compare by hand: its own read methods, and that `diff`. Where the
 node is already down, nothing live is left to read: compare the document it last
 booted on, and ask what had been set since.
 
@@ -245,7 +254,8 @@ quotes nothing.
 ## Restart
 
 Only after the compare, with each difference answered, and made again if
-anything was set or changed since. Then, whether the store has to be carried,
+anything was set or changed since: the sha256 of the host's document is still
+`document.yaml`'s. Then, whether the store has to be carried,
 while the node is still up: it does where the two builds pin another
 engine-middleware or the diff above reaches `engine:`'s instruments, accounts,
 assets or `order_slots`, or the sources. Then the restart is three commands,
@@ -300,8 +310,8 @@ run's log without its debug lines.
   the fills it missed while down, the second time 10 s later for those the store
   had not taken yet. With `the trade store answered` before it, only a fill of
   the last seconds could be unbooked; with none, any fill in the gap. The
-  position is the venue's figure either way: compare each
-  leg with the `positions` in `before.raw`.
+  position is the venue's figure either way: compare each leg with the
+  `positions` in `before.raw`.
 - A symbol that goes dark and back repeatedly is compared with its rate in the
   old build's rotated logs before the new build is blamed.
 

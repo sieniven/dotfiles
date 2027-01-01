@@ -317,7 +317,7 @@ them from the journal while it keeps them.
 9. Two nodes on one host need their own control port and exporter port, and
    may not name the same pinned core.
 10. A package upgrade or `systemctl restart` cannot restart a node; a reboot
-    can stop one. Plan reboots as a `term` first.
+    can stop one. Plan a reboot as rule 4's compare, then a `term`.
 11. `RUST_LOG` is the one variable `run` carries in; an `export` of anything
     else in the shell never reaches the node.
 12. The summary's sha256 is the binary that runs. A `NODE_BIN` changed in

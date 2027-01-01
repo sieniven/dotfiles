@@ -6,8 +6,9 @@
 CAPTURE is one file of the node's own replies to `strategy.config`,
 `strategy.status` and `strategy.quote_wide`, and its `pgd_risk_kill_switch`
 series as `kill`, each a line `@@<name>` and then the text, gzipped and in
-base64; references/remote-upgrade.md has the command that makes it. Lines around the sections (a session's banner) are ignored. DOCUMENT
-is the node document the next launch will read, FILE its quote-wide.json.
+base64; references/remote-upgrade.md has the command that makes it. Lines around
+the sections (a session's banner) are ignored. DOCUMENT is the node document the
+next launch will read, FILE its quote-wide.json.
 
 Symbols only: a change in `engine:`, `node:` or elsewhere under `strategy:` is
 not seen here. It prints, a symbol at a time:
