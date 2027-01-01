@@ -156,24 +156,45 @@ class BashGuardTest(unittest.TestCase):
         self.assertEqual(self.decide("rm -rf /"), "deny")
         self.assertEqual(self.decide("rm -fr $HOME/"), "deny")
         self.assertEqual(self.decide("rm -r .."), "ask")
-        self.assertEqual(self.decide("git reset --hard HEAD~1"), "ask")
-        self.assertEqual(self.decide("git clean -fdx"), "ask")
         self.assertEqual(self.decide("docker system prune -a"), "ask")
         self.assertIsNone(self.decide("rm -f notes.txt"))
 
-    def test_overwrite_of_unstaged_changes_asks(self):
+    def test_rm_of_the_working_directory_passes_in_scratch_only(self):
+        scratch = os.path.join(self.home, ".cache", "claude-scratch")
+        work = os.path.join(scratch, "probe", "tree")
+        os.makedirs(work)
+        for cmd in ["rm -rf ../tree", "rm -rf *", "rm -rf .", "rm -rf ..", "rm -rf %s" % work]:
+            self.assertIsNone(self.decide(cmd, cwd=work), cmd)
+        for cmd in ["rm -rf ../..", "rm -rf %s" % scratch]:
+            self.assertEqual(self.decide(cmd, cwd=work), "ask", cmd)
+        self.assertEqual(self.decide("rm -rf ../*", cwd=os.path.dirname(work)), "ask", "all of scratch")
+        other = os.path.join(self.home, "src", "x")
+        os.makedirs(other)
+        for cmd in ["rm -rf ../x", "rm -rf *", "rm -rf ."]:
+            self.assertEqual(self.decide(cmd, cwd=other), "ask", cmd)
+
+    def test_git_commands_that_discard_work_never_ask(self):
+        repo = GitRepo("feat")
+        repo.write("README.md", "changed\n")
+        for cmd in ["git reset --hard HEAD~1", "git clean -fdx", "git checkout .", "git checkout -q -- .", "git restore .",
+                    "git checkout -- README.md", "git restore README.md"]:
+            self.assertIsNone(self.decide(cmd, cwd=repo.dir), cmd)
+            self.assertEqual(self.decide(cmd, cwd=repo.dir, env={"CLAUDE_HOOKS_ENFORCE": "bash-guard:git-discard"}), "ask", cmd)
+
+    def test_overwrite_of_unstaged_changes_is_seen(self):
+        on = {"CLAUDE_HOOKS_ENFORCE": "bash-guard:git-discard"}
         repo = GitRepo("feat")
         repo.write("a.rs", "one\n")
         repo.git("add", "a.rs")
         repo.git("commit", "-qm", "a")
         for cmd in ["git checkout -- a.rs", "git restore a.rs", "git checkout main -- a.rs"]:
-            self.assertIsNone(self.decide(cmd, cwd=repo.dir), "clean: " + cmd)
+            self.assertIsNone(self.decide(cmd, cwd=repo.dir, env=on), "clean: " + cmd)
         repo.write("a.rs", "two\n")
         for cmd in ["git checkout -- a.rs", "git restore a.rs", "git checkout feat -- a.rs",
                     "git restore --worktree --staged a.rs"]:
-            self.assertEqual(self.decide(cmd, cwd=repo.dir), "ask", cmd)
+            self.assertEqual(self.decide(cmd, cwd=repo.dir, env=on), "ask", cmd)
         for cmd in ["git restore --staged a.rs", "git checkout -- README.md", "git checkout feat"]:
-            self.assertIsNone(self.decide(cmd, cwd=repo.dir), cmd)
+            self.assertIsNone(self.decide(cmd, cwd=repo.dir, env=on), cmd)
 
     def test_secret_scan_on_commit(self):
         repo = GitRepo("feat")
@@ -465,6 +486,29 @@ class RemoteGuardTest(unittest.TestCase):
                     "bash x.sh 10.0.0.50", "bash -c \"ssh prod 'ls'\"", "cat > notes.md <<'E'\nprod is live\nE"]:
             self.assertIsNone(self.decide(cmd, env=e), cmd)
 
+    def test_a_host_named_without_being_reached_passes(self):
+        hosts = os.path.join(self.home, "remote-hosts")
+        with open(hosts, "w") as fh:
+            fh.write("prod ssm i-0abc region=x ip=10.0.0.5\n")
+        e = {"CLAUDE_REMOTE_HOSTS": hosts}
+        for cmd in ["zcat ~/runs/prod/log.gz", "mkdir -p runs/prod/w", "python3 ~/runs/prod/render.py", "cp prod/a.yaml .",
+                    "aws ec2 describe-instances --profile x --region y --instance-ids i-0abc", "aws --profile x ssm get-connection-status --target i-0abc",
+                    "python3 - <<'E'\nimport re, json\ns = open('notes.md').read()\nopen('notes.md', 'w').write(s + 'prod is live')\nE",
+                    "python3 -c \"print('prod')\"", "R=~/.claude/scripts/remote.py; $R prod 'date -u; cat app.log'",
+                    "remote.py prod 'systemctl show app -p MainPID; curl -s 127.0.0.1:9464/metrics | grep up'"]:
+            self.assertIsNone(self.decide(cmd, env=e), cmd)
+        self.assertIsNone(self.decide("remote.py prod 'ls # note\ncat x 2>&1\ndate -u 2>/dev/null'", env=e))
+        for cmd in ["./push.sh ssh://prod/srv", "./push.sh u@prod/srv", "./push.sh prod:/srv", "./push.sh ~/runs/prod/a prod",
+                    "aws ec2 stop-instances --instance-ids i-0abc", "aws ssm send-command --instance-ids i-0abc",
+                    "python3 - <<'E'\nimport subprocess\nsubprocess.run(['ssh', 'prod'])\nE", "python3 - <<'E'\nimport helper\nhelper.go('prod')\nE",
+                    "python3 -c \"import os; os.system('ssh prod rm x')\"", "python3 -c \"print(1)\" prod",
+                    "R=~/.claude/scripts/remote.py; $R prod 'rm x'", "R=~/.claude/scripts/remote.py; R=./other; $R prod 'cat x'",
+                    "remote.py prod 'ls # note\nrm x'", "remote.py prod 'echo \"$(rm x)\"'", "remote.py prod 'echo \"`rm x`\"'",
+                    "remote.py prod 'grep \"<<E\" f\nrm x'", "ssh prod 'ls # note\nrm x'", "bash -c \"ssh prod 'ls # note\nrm x'\"",
+                    "echo 'ls # a ; rm x'; remote.py prod 'ls # a\nrm x'", "remote.py prod 'just term app && just run app node.yaml --start'",
+                    "remote.py prod 'base64 app/.env'", "remote.py prod 'git show HEAD:.env'"]:
+            self.assertEqual(self.decide(cmd, env=e), "ask", cmd)
+
     def test_dev_hosts_from_local_file(self):
         e = {"CLAUDE_SSH_DEV_HOSTS": ""}
         self.assertEqual(self.decide("ssh devbox reboot", env=e), "ask")
@@ -609,7 +653,7 @@ class ModeAndLogTest(unittest.TestCase):
 
     def test_an_acting_check_logs_what_it_did(self):
         self.assertEqual(self.bash("gh pr merge 5")[0], "deny")
-        self.assertEqual(self.bash("git reset --hard")[0], "ask")
+        self.assertEqual(self.bash("docker volume prune")[0], "ask")
         self.assertIsNone(self.bash("ls -la")[0])
         self.assertEqual(self.outcomes(), [("bash-guard:merge", "deny"), ("bash-guard:destructive", "ask")])
         entry = gate_log(self.state)[0]
@@ -619,12 +663,12 @@ class ModeAndLogTest(unittest.TestCase):
 
     def test_observe_logs_and_lets_the_call_through(self):
         self.assertIsNone(self.bash("gh pr merge 5", CLAUDE_HOOKS_OBSERVE="bash-guard:merge")[0])
-        self.assertIsNone(self.bash("git reset --hard", CLAUDE_HOOKS_OBSERVE="bash-guard")[0])
+        self.assertIsNone(self.bash("docker volume prune", CLAUDE_HOOKS_OBSERVE="bash-guard")[0])
         self.assertEqual(self.outcomes(), [("bash-guard:merge", "would-deny"), ("bash-guard:destructive", "would-ask")])
 
     def test_an_observed_finding_takes_no_part_in_the_decision(self):
         # The merge is only observed, so the reset alone decides: ask, not deny.
-        decision, reason = self.bash("git reset --hard && gh pr merge 5", CLAUDE_HOOKS_OBSERVE="bash-guard:merge")
+        decision, reason = self.bash("docker volume prune && gh pr merge 5", CLAUDE_HOOKS_OBSERVE="bash-guard:merge")
         self.assertEqual(decision, "ask")
         self.assertNotIn("merge a PR", reason)
         self.assertEqual(sorted(self.outcomes()), [("bash-guard:destructive", "ask"), ("bash-guard:merge", "would-deny")])

@@ -17,22 +17,27 @@ Checks (ids for CODEX_HOOKS_DISABLE, prefixed `bash-guard:`):
                      AGENTS.local.md routes tests through its own runner; skipped
                      inside a linked git worktree, and when CARGO_TARGET_DIR or
                      --target-dir sends build output under $HOME outside the checkout
-  destructive  deny  `rm -r` of /, ~ or an ancestor of ~; ask for `rm -r .`/`..`/`*`,
-                     `git reset --hard`, `git clean -f`, `git checkout/restore .`,
-                     docker volume/system prune
+  destructive  deny  `rm -r` of /, ~ or an ancestor of ~; ask for `rm -r .`/`..`/`*`
+                     or of the working directory, outside ~/.cache/claude-scratch and the
+                     session scratchpads, and for docker volume/system prune
+  git-discard  ask   `git reset --hard`, `git clean -f`, `git checkout/restore .` or of a file
+                     with unstaged changes
   secrets      deny  committing private keys, known token formats, .env/key files;
                      ask for generic `password = "..."`-style assignments
   remote       ask   ssh/scp/rsync/sftp/mosh/ssh-copy-id and `aws ssm` / EC2 Instance
                      Connect to any host but the machine's dev hosts
                      (CODEX_SSH_DEV_HOSTS, else ~/.codex/local/ssh-dev-hosts), unless
-                     the remote command only reads configs and logs (cat, tail, grep,
-                     ls, bounded journalctl, ... with no file redirect) or the copy
+                     the remote command only reads (remote_read.py: logs, configs, metrics
+                     over GET, unit state, checksums, ... with no file redirect) or the copy
                      only pulls from the host; agent forwarding to them too. Commands
                      sent to a dev host are checked again for remote hops only.
                      `remote.py HOST 'COMMAND'` is judged as ssh is. A host in the machine's
                      ~/.claude/local/remote-hosts asks as well when anything but ssh, a copy
                      or a plain text command names it: `xargs`, an interpreter, a script.
-                     Not seen: a script file that names the host inside
+                     A directory of that name in a path, an `aws` describe/get/list and
+                     inline Python that starts no program are not the host.
+                     Not seen: a script file that names the host inside, and an operator
+                     quoted as a word of its own (`ssh HOST ls ';' rm x`)
   amend        ask   `git commit --amend`: a new commit is the default
   secret-read  deny  `cat`/`grep`/... of a `.env`, private key or keypair file
   broadcast    ask   `cast send`, `forge script|create --broadcast`, `solana program deploy`,
@@ -52,6 +57,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import agent_policy  # noqa: E402
+import remote_read  # noqa: E402
 from _common import decide, enabled, is_secret_read, pre_tool_decision, run  # noqa: E402
 
 HOOK = "bash-guard"
@@ -222,6 +228,8 @@ class Ctx:
         self.added_paths = None  # None: no `git add` seen; [] : add-all
         self.add_all = False
         self.depth = 0
+        self.words = {}  # a word as parsed -> as written; None when two differ only in what parsing loses
+        self.vars = {}  # NAME=value commands seen so far; None once a name has held two values
 
 
 def git_out(repo, *args):
@@ -287,18 +295,18 @@ def check_git(argv, ctx, findings):
         findings.add(ASK, "push", "Never push without the user's explicit request in this turn. This push requires an exact-operation approval.")
         check_push(args, repo, findings)
     elif sub == "reset" and "--hard" in args:
-        findings.add(ASK, "destructive", "`git reset --hard` discards uncommitted work.")
+        findings.add(ASK, "git-discard", "`git reset --hard` discards uncommitted work.")
     elif sub == "clean" and any(a == "--force" or (short_cluster(a) and "f" in a) for a in args):
-        findings.add(ASK, "destructive", "`git clean -f` deletes untracked files.")
+        findings.add(ASK, "git-discard", "`git clean -f` deletes untracked files.")
     elif sub in ("checkout", "restore") and any(a in (".", ":/", "./") for a in args):
-        findings.add(ASK, "destructive", "`git %s .` discards working-tree changes." % sub)
+        findings.add(ASK, "git-discard", "`git %s .` discards working-tree changes." % sub)
     elif sub in ("checkout", "restore"):
         check_overwrite(sub, args, repo, findings)
 
 
 def check_overwrite(sub, args, repo, findings):
-    """Ask before `git checkout [<ref>] -- <path>` or `git restore <path>` overwrites a
-    path that holds unstaged changes: an undone experiment takes uncommitted work with it."""
+    """Flag a `git checkout [<ref>] -- <path>` or `git restore <path>` that overwrites a
+    path holding unstaged changes: an undone experiment takes uncommitted work with it."""
     if "--" in args:
         paths = args[args.index("--") + 1:]
     elif sub == "restore":
@@ -309,7 +317,7 @@ def check_overwrite(sub, args, repo, findings):
     if not paths or staged_only:
         return
     if git_out(repo, "diff", "--name-only", "--", *paths).strip():
-        findings.add(ASK, "destructive",
+        findings.add(ASK, "git-discard",
                      "`git %s` would overwrite unstaged changes in %s; reverse the edit instead." % (sub, ", ".join(paths[:3])))
 
 
@@ -453,6 +461,11 @@ def check_just(argv, assigns, ctx, findings):
             findings.add(DENY, "direct-tests", DIRECT_TEST_MSG % ("just " + args[i]))
 
 
+def in_scratch(path):
+    """True below ~/.cache/claude-scratch or a session's scratchpad: what sits there is thrown away by design."""
+    return path.startswith((os.path.join(HOME, ".cache", "claude-scratch") + "/", "/tmp/claude-%d/" % os.getuid()))
+
+
 def check_rm(argv, ctx, findings):
     args = argv[1:]
     recursive, targets, after_dd = False, [], False
@@ -471,12 +484,14 @@ def check_rm(argv, ctx, findings):
             findings.add(DENY, "destructive", "`rm -r %s` would delete the root or home directory." % t)
             continue
         if t in (".", "./", "..", "../", "*", "./*", "../*"):
+            if in_scratch(resolve(ctx.cwd, t.rstrip("*") or ".")):
+                continue
             findings.add(ASK, "destructive", "`rm -r %s` deletes the current or parent directory contents." % t)
             continue
         path = resolve(ctx.cwd, t)
         if path == "/" or path == HOME or HOME.startswith(path.rstrip("/") + "/") or path in SYSTEM_DIRS:
             findings.add(DENY, "destructive", "`rm -r %s` would delete a system, home, or ancestor-of-home directory." % t)
-        elif ctx.cwd == path or ctx.cwd.startswith(path.rstrip("/") + "/"):
+        elif (ctx.cwd == path or ctx.cwd.startswith(path.rstrip("/") + "/")) and not in_scratch(path):
             findings.add(ASK, "destructive", "`rm -r %s` deletes an ancestor of the working directory." % t)
 
 
@@ -494,12 +509,6 @@ def check_docker(argv, findings):
 
 # Every option of ssh(1) that takes an argument; the rest are flags.
 SSH_ARG_OPTS = set("BbcDEeFIiJLlmOopQRSWw")
-# Reads only: no command here can write a file or change the host (so not sort -o,
-# uniq IN OUT, date -s or hostname NAME).
-REMOTE_READ_HEADS = {"cat", "tail", "head", "grep", "egrep", "fgrep", "zgrep", "zcat", "ls", "stat", "wc",
-                     "journalctl", "cd", "true", "echo", "cut", "uname"}
-JOURNAL_WRITES = ("--rotate", "--flush", "--sync", "--relinquish-var", "--smart-relinquish-var",
-                  "--setup-keys", "--update-catalog", "--vacuum-", "--cursor-file")
 REMOTE_ALWAYS_OK = {"github.com", "gitlab.com", "bitbucket.org"}
 REMOTE_MSG = (
     "`%s` on `%s` is not a read of configs or logs. Every host but this machine's dev hosts"
@@ -536,10 +545,13 @@ def remote_named_hosts():
 
 
 def names_read_only_host(text):
-    """The read-only host that `text` names as a whole word, or None."""
+    """The read-only host that `text` names as a whole word, or None. A directory of that name inside
+    a local path (`runs/prod/log.gz`) is not the host; `user@prod/`, `prod:/` and `//prod/` are."""
     for host in sorted(remote_named_hosts() - remote_dev_hosts()):
-        if re.search(r"(?<![\w.-])%s(?![\w-]|\.\w)" % re.escape(host), text):
-            return host
+        for m in re.finditer(r"(?<![\w.-])%s(?![\w-]|\.\w)" % re.escape(host), text):
+            before, after = text[:m.start()], text[m.end():m.end() + 1]
+            if before.endswith("//") or not before.endswith("/") and (after != "/" or before.endswith("@")):
+                return host
     return None
 
 
@@ -550,13 +562,29 @@ HOST_JUDGED_HEADS = {"ssh", "scp", "rsync", "sftp", "mosh", "ssh-copy-id", "eval
 INTERPRETERS = re.compile(r"^(python|perl|ruby|node|php|osascript|expect)[0-9.]*$")
 
 
+def aws_reads(argv):
+    """`aws ec2 describe-instances`, `aws ssm get-...`, `aws s3 ls`: the account is read, no host is reached."""
+    words, i = [], 1
+    while i < len(argv) and len(words) < 2:
+        if argv[i] in ("--profile", "--region", "--output"):
+            i += 1
+        elif not argv[i].startswith("-"):
+            words.append(argv[i])
+        i += 1
+    return len(words) == 2 and (words == ["s3", "ls"] or words[1].startswith(("describe-", "get-", "list-", "filter-")))
+
+
 def check_named_host(raw, head, argv, findings):
     """A command this guard cannot read into, naming a host that must never change unasked."""
-    if head in HOST_TEXT_HEADS or head in HOST_JUDGED_HEADS:
+    if head in HOST_TEXT_HEADS or head in HOST_JUDGED_HEADS or head == "aws" and aws_reads(argv):
         return
     if head in SHELLS and any(a == "-c" or (short_cluster(a) and "c" in a) for a in argv[1:-1]):
         return  # analyze reads the command string itself
     host = names_read_only_host(" ".join(raw))
+    if host and head.startswith("python") and "-c" in argv[:-1]:
+        code = argv[argv.index("-c") + 1]
+        if remote_read.python_stays_here(code) and not names_read_only_host(" ".join(raw).replace(code, "")):
+            return
     if host:
         findings.add(ASK, "remote", REMOTE_MSG % (" ".join(raw)[:120], host, ", ".join(sorted(remote_dev_hosts())) or "none set"))
 
@@ -570,6 +598,8 @@ def check_heredoc_host(command, findings):
         for raw in split_simple_commands(command):
             argv, _ = unwrap(raw, Findings())
             head = os.path.basename(argv[0]) if argv else ""
+            if head.startswith("python") and remote_read.python_stays_here(command):
+                continue
             if head in SHELLS or INTERPRETERS.match(head):
                 findings.add(ASK, "remote", REMOTE_MSG % ("%s with a here-document" % head, host, ", ".join(sorted(remote_dev_hosts())) or "none set"))
                 return
@@ -583,7 +613,7 @@ def remote_secret_path(path):
 
 
 def remote_reads_secret(cmd):
-    return any(remote_secret_path(w) for w in tokenize(cmd))
+    return any(remote_secret_path(w) for w in tokenize(cmd) + remote_read.paths(cmd))
 
 
 def check_remote_script(argv, ctx, findings):
@@ -607,31 +637,6 @@ def remote_exempt(host, dev):
     return host in dev or host in REMOTE_ALWAYS_OK
 
 
-def remote_command_is_read(cmd):
-    """True when every simple command is a bounded read and nothing is written to a file."""
-    toks = tokenize(cmd)
-    for i, tok in enumerate(toks):
-        if tok and all(c in "<>&" for c in tok) and ">" in tok:
-            nxt = toks[i + 1] if i + 1 < len(toks) else ""
-            if not (nxt == "/dev/null" or tok.endswith("&") and nxt.isdigit() or nxt == "&"):
-                return False
-    for raw in split_simple_commands(cmd):
-        argv, _ = unwrap(raw, Findings())
-        if not argv:
-            continue
-        head, args = os.path.basename(argv[0]), argv[1:]
-        if head not in REMOTE_READ_HEADS:
-            return False
-        if head == "tail" and any(a in ("-f", "-F", "--follow") or a.startswith("--follow=")
-                                  or (short_cluster(a) and ("f" in a or "F" in a)) for a in args):
-            return False
-        if head == "journalctl" and any(
-            a in ("-f", "--follow") or (short_cluster(a) and "f" in a) or a.startswith(JOURNAL_WRITES) for a in args
-        ):
-            return False
-    return True
-
-
 def check_ssh(argv, ctx, findings, dev):
     args, i, flags, options = argv[1:], 0, set(), []
     while i < len(args) and args[i].startswith("-") and args[i] != "--":
@@ -652,6 +657,8 @@ def check_ssh(argv, ctx, findings, dev):
     if "G" in flags or "V" in flags or i >= len(args):
         return
     host, remote = remote_host(args[i]), " ".join(args[i + 1:])
+    written = [ctx.words.get(a) for a in args[i + 1:]]
+    written = None if None in written or "<<" in remote else " ".join(written)
     if remote_exempt(host, dev):
         if remote:
             analyze(remote, ctx, findings, depth=ctx.depth + 1, remote_only=True)
@@ -666,9 +673,9 @@ def check_ssh(argv, ctx, findings, dev):
     if not remote:
         what = "a port-forward or tunnel" if "N" in flags else "an interactive login"
         findings.add(ASK, "remote", REMOTE_MSG % ("ssh (%s)" % what, host, dev_list))
-    elif not remote_command_is_read(remote):
+    elif written is None or not remote_read.is_read(written):
         findings.add(ASK, "remote", REMOTE_MSG % (remote[:120], host, dev_list))
-    elif remote_reads_secret(remote):
+    elif remote_reads_secret(written):
         findings.add(ASK, "remote", "`%s` on `%s` would print a secrets file into the transcript." % (remote[:120], host))
 
 
@@ -893,21 +900,48 @@ def check_agent_commands(raw, argv, ctx, findings):
 # --------------------------------------------------------------------------
 
 
+def note_words(command, ctx):
+    """Keep each word of `command` as the shell has it beside the form tokenize() gives it, which turns a
+    newline and a backquote into ` ; `: what runs on a host is judged from the first."""
+    try:
+        lex = shlex.shlex(strip_heredocs(ctx.words.get(command) or command), posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        words = list(lex)
+    except ValueError:
+        return  # a word not noted is not a read
+    for word in words:
+        parsed = word.replace("`", " ; ").replace("\n", " ; ")
+        ctx.words[parsed] = word if ctx.words.get(parsed, word) == word else None
+
+
+def note_vars(assigns, ctx):
+    for name, value in assigns.items():
+        ctx.vars[name] = value if ctx.vars.get(name, value) == value else None
+
+
+def names_remote_py(word, ctx):
+    """`$R` after `R=~/.claude/scripts/remote.py` in the same command."""
+    m = re.fullmatch(r"\$\{?(\w+)\}?", word)
+    return m is not None and os.path.basename(ctx.vars.get(m.group(1)) or "") == "remote.py"
+
+
 def analyze(command, ctx, findings, depth=0, remote_only=False):
     """Check each simple command. `remote_only` is a command bound for a dev host: only
     hops onward to other hosts are checked, since its tests and writes run over there."""
     if depth > 3:
         return
+    note_words(command, ctx)
     for raw in split_simple_commands(command):
         ctx.depth = depth
         argv, assigns = unwrap(raw, Findings() if remote_only else findings)
         if not argv:
+            note_vars(assigns, ctx)
             continue
         head = os.path.basename(argv[0])
         check_agent_commands(raw, argv, ctx, findings)
         if enabled(HOOK + ":remote"):
             words = argv[1:] if INTERPRETERS.match(head) and len(argv) > 1 else argv
-            if os.path.basename(words[0]) == "remote.py":
+            if os.path.basename(words[0]) == "remote.py" or names_remote_py(words[0], ctx):
                 check_remote_script(words, ctx, findings)
             else:
                 check_named_host(raw, head, argv, findings)

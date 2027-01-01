@@ -162,7 +162,7 @@ def import_snapshot(out):
     (out / "agent-tables.toml").write_text("\n".join(agent_table))
     (out / "AGENTS.md").write_text(adapt((SOURCE / "CLAUDE.md").read_text()))
     # Independent copies: no destination symlink points back to Claude.
-    for name in ("_common.py", "bash_guard.py", "edit_guard.py", "format_tracker.py", "stop_gate.py", "suggest_compact.py"):
+    for name in ("_common.py", "bash_guard.py", "remote_read.py", "edit_guard.py", "format_tracker.py", "stop_gate.py", "suggest_compact.py"):
         dst = out / "hooks" / name
         dst.parent.mkdir(exist_ok=True)
         text = (SOURCE / "hooks" / name).read_text().replace("CLAUDE_", "CODEX_").replace("claude-hooks", "codex-hooks")
