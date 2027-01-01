@@ -547,10 +547,11 @@ def names_read_only_host(text):
     """The read-only host that `text` names as a whole word, or None. A directory of that name inside
     a local path (`runs/prod/log.gz`), or a folder of scratch, is not the host; `user@prod/`, `prod:/`, `//prod/`
     and a path that ends in it (`envs/prod`) are."""
+    url = re.search(r"\b(curl|wget|https?|nc|telnet)\b", text) is not None  # `curl prod/reload`
     for host in sorted(remote_named_hosts() - remote_dev_hosts()):
         for m in re.finditer(r"(?<![\w.-])%s(?![\w-]|\.\w)" % re.escape(host), text):
-            word = re.search(r"\S*$", text[:m.start()]).group()
-            folder = text[m.end():m.end() + 1] == "/" and not word.endswith(("//", "@"))
+            word = text[max(text.rfind(c, 0, m.start()) for c in " \t\n") + 1:m.start()]
+            folder = text[m.end():m.end() + 1] == "/" and not word.endswith(("//", "@")) and not url and not re.match(r"[\d.]+$|i-", host)
             if not folder and not (word.endswith("/") and ".cache/claude-scratch/" in word):
                 return host
     return None
@@ -575,16 +576,16 @@ def aws_reads(argv):
     return len(words) == 2 and (words == ["s3", "ls"] or words[1].startswith(("describe-", "get-", "list-", "filter-")))
 
 
-def check_named_host(raw, head, argv, findings):
+def check_named_host(raw, head, argv, ctx, findings):
     """A command this guard cannot read into, naming a host that must never change unasked."""
     if head in HOST_TEXT_HEADS or head in HOST_JUDGED_HEADS or head == "aws" and aws_reads(argv):
         return
     if head in SHELLS and any(a == "-c" or (short_cluster(a) and "c" in a) for a in argv[1:-1]):
         return  # analyze reads the command string itself
     host = names_read_only_host(" ".join(raw))
-    if host and head.startswith("python") and "-c" in argv[:-1]:
-        code = argv[argv.index("-c") + 1]
-        if remote_read.python_stays_here(code) and not names_read_only_host(" ".join(raw).replace(code, "")):
+    code = remote_read.python_code(argv) if host and head.startswith("python") else None
+    if code and code[0] == "-c" and "`" not in (ctx.words.get(code[1]) or "`"):
+        if remote_read.python_stays_here(ctx.words[code[1]]) and not names_read_only_host(" ".join(raw).replace(code[1], "")):
             return
     if host:
         findings.add(ASK, "remote", REMOTE_MSG % (" ".join(raw)[:120], host, ", ".join(sorted(remote_dev_hosts())) or "none set"))
@@ -599,7 +600,7 @@ def check_heredoc_host(command, findings):
         for raw in split_simple_commands(command):
             argv, _ = unwrap(raw, Findings())
             head = os.path.basename(argv[0]) if argv else ""
-            if head.startswith("python") and remote_read.heredocs_stay_here(command):
+            if head.startswith("python") and remote_read.python_code(argv) == ("-", "") and remote_read.heredocs_stay_here(command):
                 continue
             if head in SHELLS or INTERPRETERS.match(head):
                 findings.add(ASK, "remote", REMOTE_MSG % ("%s with a here-document" % head, host, ", ".join(sorted(remote_dev_hosts())) or "none set"))
@@ -947,7 +948,7 @@ def analyze(command, ctx, findings, depth=0, remote_only=False):
             if os.path.basename(words[0]) == "remote.py" or names_remote_py(words[0], ctx):
                 check_remote_script(words, ctx, findings)
             else:
-                check_named_host(raw, head, argv, findings)
+                check_named_host(raw, head, argv, ctx, findings)
         if not remote_only:
             check_secret_read(head, argv, ctx, findings)
             check_broadcast(head, argv, assigns, ctx, findings)

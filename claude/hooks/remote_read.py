@@ -12,8 +12,9 @@ command that can also write is a read only in the forms its rule below names.
 
 Not followed, so never a read: a here-document, a function, `case`, backquotes,
 `$'..'`, a word that is a brace list, a command named by a variable, `xargs`, an interpreter.
-Not seen: an option held in a variable (`cat $x` with x=-n is the same text as
-with a file name), and what a service does on a GET.
+Not seen: what a local variable or substitution puts into the text, an option
+held in a variable (`cat $x` with x=-n reads as with a file name), and what a
+service does on a GET.
 """
 
 import ast
@@ -57,7 +58,7 @@ class _Reader:
             self.at += 2
             inner = self.until("))")
             # bash runs `$((a; b) | (c))` as commands: only plain arithmetic is taken for arithmetic.
-            if not re.fullmatch(r"[\w\s$+*/%?:,()-]*", inner) or "$(" in inner or inner.count("(") != inner.count(")"):
+            if not re.fullmatch(r"[\w \t$+*/%?:,()-]*", inner) or "$(" in inner or inner.count("(") != inner.count(")"):
                 raise Unclear("arithmetic")
             return EXP
         if self.peek() == "(":
@@ -241,6 +242,7 @@ def options(args, flags, valued="(?!)"):
 
 
 def _tail(args):
+    args = ["file" if a.startswith(EXP) else a for a in args]  # no option of tail writes
     return options(args, r"-[qvz]*[cn][+-]?\d+\w?|-[qvz]+|-\d+|--(lines|bytes)=[+-]?\w+|--quiet|--silent|--verbose",
                    r"-[qvz]*[cn]|--lines|--bytes") is not None
 
@@ -439,6 +441,10 @@ def command_is_read(argv):
             and not LOADED.fullmatch(args[0])
     if name == "read":
         return not any(LOADED.fullmatch(a) for a in args)
+    if name == "printf" and args[:1] == ["-v"]:
+        return False  # sets a variable, PATH too
+    if name in RULES and any(a.startswith("-") and a.wide for a in args):
+        return False  # `-{delete,print}`
     return name in PLAIN or name in RULES and bool(RULES[name](args))
 
 
@@ -476,7 +482,7 @@ def paths(text):
 _TEXT_MODULES = set(
     "__future__ argparse base64 bisect collections contextlib csv dataclasses datetime decimal difflib functools glob gzip"
     " hashlib html io itertools json math numpy operator os pandas pathlib polars pyarrow random re shlex shutil statistics"
-    " string struct sys tempfile textwrap time typing yaml zlib zoneinfo".split())
+    " string struct sys tempfile textwrap time typing zlib zoneinfo".split())
 _RUNS = re.compile(
     r"run|system|popen|exec\w*|spawn\w*|posix_spawn\w*|fork\w*|eval|compile|getattr|globals|locals|vars|modules|breakpoint|attrgetter|methodcaller"
     r"|(read|to)_sql\w*|(read|write)_database\w*|__(?!future__|name__|file__|doc__|main__|init__|len__|iter__|next__|enter__|exit__)\w+")
@@ -509,17 +515,26 @@ def python_stays_here(code):
         return False
 
 
+def python_code(argv):
+    """What `python3 -c CODE` or `python3 -` runs, as ("-c", CODE) or ("-", ""); None for a script or a module, whose
+    own arguments and standard input are not code."""
+    i = 1
+    while i < len(argv) and re.fullmatch("-[BEIsSu]+", argv[i]):
+        i += 1
+    rest = argv[i:]
+    if rest[:1] == ["-c"] and len(rest) > 1 and "$(" not in rest[1] and "`" not in rest[1]:
+        return "-c", rest[1]  # a `$(` here is the shell's: it runs before Python does
+    return ("-", "") if rest[:1] in ([], ["-"]) else None
+
+
 def heredocs_stay_here(command):
-    """python_stays_here for the body of every here-document in `command` but those `cat` copies: text is not run."""
+    """python_stays_here for the body of every here-document in `command`, one that only `cat` copies too:
+    a later command may run the file."""
     lines, bodies, i = command.split("\n"), [], 0
     while i < len(lines):
-        opened = list(re.finditer(r"(?<!<)<<(-?)[ \t]*(['\"]?)(\w+)\2", lines[i]))
-        line = lines[i]
+        opened = re.findall(r"(?<!<)<<(-?)[ \t]*(['\"]?)(\w+)\2", lines[i])
         i += 1
-        for m in opened:
-            dash, quote, word = m.groups()
-            # Alone on its line: `cat <<E | sh` runs what it copies.
-            copied = re.fullmatch(r"(.*[;&])?\s*cat\b[^;&|()`]*", line[:m.start()]) and not re.search(r"[|(`]", line[m.end():])
+        for dash, quote, word in opened:
             body = []
             while i < len(lines) and (lines[i].strip() if dash else lines[i]) != word:
                 body.append(lines[i])
@@ -528,8 +543,7 @@ def heredocs_stay_here(command):
             text = "\n".join(body)
             if not quote and ("$(" in text or "`" in text):
                 return False  # the shell runs these before Python sees them
-            if not copied:
-                bodies.append(text)
+            bodies.append(text)
     return bool(bodies) and all(map(python_stays_here, bodies))
 
 

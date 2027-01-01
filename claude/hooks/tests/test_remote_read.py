@@ -20,7 +20,7 @@ READS = [
     "nice -n 19 ionice -c3 timeout 90 tail -c 300 f", "ps -eo pid,args", "echo \"12-\\$d\"",
     "curl -s -o /dev/null -w '%{http_code}' http://localhost:9464/metrics", "awk '$3>5 {print $1}' f", "find /var/log -name '*.log' -mtime -1",
     "ss -tlnp", "date -d@1700000000", "journalctl -u x --since -12h -n 20", "journalctl -n100 -u x",
-    "sort *.log | uniq -c", "cat a.{1,2}", "tail -n +5 x", "tail -5 x", "systemctl status 'app*'",
+    "sort *.log | uniq -c", "cat a.{1,2}", "tail -n +5 x", "tail -5 x", "tail -n 5 $f", "systemctl status 'app*'",
 ]
 NOT_READS = {
     "a write": ["cat x > y", "cat x >> y", "cat x >| y", "cat x &> y", "cat x >&y", "cat x <>y", "cat x 2>y", "cat x | tee y", "ls |& tee y"],
@@ -42,11 +42,11 @@ NOT_READS = {
              "curl http://10.0.0.5/restart", "curl http://$h/metrics"],
     "without end": ["tail -f x", "tail -5f x", "tail -F x", "tail --follow x", "journalctl -fu x", "journalctl -fn100 -u x", "journalctl -u x -f"],
     "the journal": ["journalctl --vacuum-time=1d", "journalctl --rotate", "journalctl --cursor-file=x"],
-    "a second file or option from a glob or a brace": ["uniq -c /var/log/a/*.log", "uniq a{1,2}.log", "sort {-o,f} g", "sed {-i,p} f"],
+    "a second file or option from a glob or a brace": ["uniq -c /var/log/a/*.log", "uniq a{1,2}.log", "sort {-o,f} g", "sed {-i,p} f", "find /x -{delete,print}"],
     "the first of two outputs": ["curl -s -o /tmp/a -o /dev/null http://localhost:9464/metrics"],
     "an output in a format": ["curl -w '%output{f}' 127.0.0.1/", "curl -w @f 127.0.0.1/"],
-    "commands taken for arithmetic": ["n=$((systemctl stop x; ls) | (wc -l)); echo $n", "echo $((a[$(rm x)]))"],
-    "an evaluated subscript": ["test -v 'a[$(rm x)]'", "printf -v 'a[$(rm x)]' y"],
+    "commands taken for arithmetic": ["n=$((systemctl stop x; ls) | (wc -l)); echo $n", "echo $((a[$(rm x)]))", "echo $((systemctl stop x)\n(ls))"],
+    "an evaluated subscript": ["test -v 'a[$(rm x)]'", "printf -v 'a[$(rm x)]' y", "printf -v PATH /tmp/x; ls"],
     "a default that runs": ["echo ${x:-<(rm y)}"],
     "an operand that looks like an option": ["gzip -- -c"],
     "an abbreviated option": ["journalctl --up", "journalctl --se", "journalctl --sm", "journalctl --vac=1d", "systemctl --ho=h status"],
@@ -83,8 +83,7 @@ class RemoteReadTest(unittest.TestCase):
 
     def test_heredoc_bodies(self):
         self.assertTrue(remote_read.heredocs_stay_here("python3 - <<'E'\nprint('prod')\nE\nls"))
-        self.assertTrue(remote_read.heredocs_stay_here("cat > a.sh <<'X'\nssh prod ls\nX\npython3 - <<'E'\nprint('prod')\nE"))
-        for cmd in ["cat <<'X' | sh\nssh prod rm x\nX\npython3 - <<'E'\nprint(1)\nE", "python3 - <<E\nprint('$(ssh prod x)')\nE", "python3 - <<'E'\nimport subprocess\nE", "cat <<'E'\nsome prose\nE", "python3 -"]:
+        for cmd in ["cat > x.py <<'X'\nimport subprocess\nX\npython3 - <<'E'\nprint(1)\nE", "python3 - <<E\nprint('$(ssh prod x)')\nE", "python3 - <<'E'\nimport subprocess\nE", "cat <<'E'\nsome prose\nE", "python3 -"]:
             self.assertFalse(remote_read.heredocs_stay_here(cmd), cmd)
 
     def test_dollar_quotes(self):

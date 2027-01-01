@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HOOKS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -494,6 +495,15 @@ class RemoteGuardTest(unittest.TestCase):
             for cmd in ["gh pr merge 5", "rm -rf ~", "git push --force origin main", "git commit --no-verify -m x"]:
                 self.assertEqual(self.decide(first + cmd, env={"CLAUDE_REMOTE_HOSTS": hosts}), "deny", first + cmd)
 
+    def test_a_long_word_does_not_stall_the_guard(self):
+        hosts = os.path.join(self.home, "remote-hosts")
+        with open(hosts, "w") as fh:
+            fh.write("prod ssm i-0abc region=x ip=10.0.0.5\n")
+        cmd = "cat > a <<'E'\n%s prod\nE\ngh pr merge 5" % ("QUJD" * 60000)
+        started = time.time()
+        self.assertEqual(self.decide(cmd, env={"CLAUDE_REMOTE_HOSTS": hosts}), "deny")
+        self.assertLess(time.time() - started, 5, "a hook that runs out of time decides nothing")
+
     def test_a_host_named_without_being_reached_passes(self):
         hosts = os.path.join(self.home, "remote-hosts")
         with open(hosts, "w") as fh:
@@ -506,7 +516,9 @@ class RemoteGuardTest(unittest.TestCase):
                     "remote.py prod 'systemctl show app -p MainPID; curl -s 127.0.0.1:9464/metrics | grep up'"]:
             self.assertIsNone(self.decide(cmd, env=e), cmd)
         self.assertIsNone(self.decide("remote.py prod 'ls # note\ncat x 2>&1\ndate -u 2>/dev/null'", env=e))
-        for cmd in ["./push.sh ssh://prod/srv", "./push.sh u@prod/srv", "./push.sh prod:/srv", "./push.sh ~/runs/prod/a prod", "./deploy.sh envs/prod", "make -C deploy/prod restart",
+        for cmd in ["./push.sh ssh://prod/srv", "./push.sh u@prod/srv", "./push.sh prod:/srv", "./push.sh ~/runs/prod/a prod", "./deploy.sh envs/prod", "curl -X POST prod/-/reload", "curl -X POST 10.0.0.5/-/reload", "python3 ctl.py restart -c prod",
+                    "python3 deploy.py <<'E'\nprod\nE", "python3 -c \"print('''$(remote.py prod 'rm x')''')\"", "python3 -c \"print('`ssh prod ls`')\"",
+                    "cat > x.py <<'E'\nimport subprocess  # prod\nE\npython3 - <<'E'\nprint(1)\nE\npython3 x.py", "make -C deploy/prod restart",
                     "ssh prod ls $'a\\nrm y'", "ssh prod 'tail -n1 x'$'\\nsystemctl restart y'", "remote.py prod 'uniq -c *.log'",
                     "python3 -c \"from os import system; system('ssh prod rm x')\"", "python3 -c \"s='from .hosts import prod'\"; ssh prod 'rm x'",
                     "aws ec2 stop-instances --instance-ids i-0abc", "aws ssm send-command --instance-ids i-0abc",
