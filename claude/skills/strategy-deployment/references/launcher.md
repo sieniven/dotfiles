@@ -74,7 +74,7 @@ journal.
 | `names cores N, which are not online` | the document names a core the host lacks | name cores from the online list |
 | `names cores N, which the kernel does not isolate` | the host is not isolated for this document | `just isolate <list>` with the list the message gives, then reboot |
 | `no core is left for the node's unpinned threads` | the named and isolated cores cover every core | leave one online core neither isolated nor named |
-| `names node PID, which is still running` | this strategy already runs | `just term <s>` first |
+| `names node PID, which is still running` | this strategy already runs | the compare of rule 4, then `just term <s>` |
 | `cores N are pinned by node PID` | another running node names the same core | give each node its own pinned cores |
 | `runs a document that cannot be read, so its cores are unknown` | a running node's document was moved or broken | restore that document; its cores must be known |
 | `the kernel refuses cores …` / `a cpuset confines this process` | the caller's cgroup or cpuset excludes a core | launch where every core of the mask is allowed |
