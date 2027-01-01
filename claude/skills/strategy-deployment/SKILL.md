@@ -1,21 +1,21 @@
 ---
 name: strategy-deployment
 description: >-
-  Deploying and operating a Pagoda Labs (PGD) strategy built on
-  engine-middleware as a node on a Linux host, through strategy-deployment.
-  The model (a strategy directory, its documents, the `.env` that carries
-  NODE_BIN, the launch record, a transient systemd service, the journal and
-  its copy under logs/), every `just` recipe with what it
-  changes (reads, runs the binary, writes the store, starts a node, trades,
-  pulls orders, ends the node, changes the host) and whether an agent may
+  Deploying and operating a Pagoda Labs strategy built on engine-middleware
+  as a node on a Linux host, through strategy-deployment. The model (a
+  strategy directory, its documents, the `.env` that carries NODE_BIN, the
+  launch record, a transient systemd service, the journal and its copy under
+  logs/), every `just` recipe with what it changes and whether an agent may
   run it, the lifecycle from cores and dry boot to run, start, stop and
   term, what the launcher refuses and why, the two keys that make a node
   trade, stores and state files on tmpfs, carries, quote-wide windows,
-  bringing a strategy's document across, a binary or document
-  change, and collecting a node's log for a debugger. Use when asked to
-  deploy, launch, restart, upgrade, stop or check a node or to prepare a
-  host or a document for one, or when a `just` recipe, a node.yaml, a host
-  document or a `.env.example` there is named.
+  bringing a strategy's document across, a binary or document change,
+  putting a new strategy-market-maker release on a host through remote.py,
+  comparing a live node with its document before a restart, and collecting a
+  node's log for a debugger. Use when asked to deploy, launch, restart,
+  upgrade, stop or check a node or to prepare a host or a document for one,
+  or when a `just` recipe, a node.yaml, a host document or a `.env.example`
+  is named.
 ---
 
 # Deploying a strategy on engine-middleware
@@ -51,33 +51,47 @@ here.
    changes and what to read back. It asks before a recipe on the `ask` list,
    one that execs the node binary, reaches a running node or writes under
    `logs/`. A denied recipe is the operator's to run, and a denial is never
-   routed around.
+   routed around. The one exception is the user telling the session itself to do
+   one action, on a strategy and a host they name: it is done for that action
+   alone, as [references/remote-upgrade.md](references/remote-upgrade.md) has
+   it, and never by a subagent.
 2. **A deployment host is read, not changed.** By any route, an agent reads
    configs and logs only. A read-only recipe run over ssh is still a
    command on that host. Over ssh neither `.claude/settings.json` nor its
    hook sees the command, so the agent holds itself to the lists: what is
-   denied here is not run there, and what asks here is asked for first.
+   denied here is not run there, but by rule 1's exception, and what asks here
+   is asked for first.
 3. **A `.env` is never read, printed, copied or committed.** `just cores`
    reports each variable a document reads as `set` or `unset`, which is all
    a plan needs. Filling it in is the operator's.
-4. **Preview before the act.** `cores`, `dry-boot` and `preflight` before
+4. **The live node is compared with the new configuration before every
+   redeployment**, first, before anything is stopped: a new binary, a changed
+   document, a rollback or a plain restart, on UAT as in production. Read what
+   the node runs now, set it against the document it will boot on, tell the
+   user every difference and what the restart does to it, and go on only when
+   they have said what to do with each. A compare that could not be made stops
+   the redeployment and is reported; it is never skipped because the change
+   looks small. An earlier compare does not count once the node, the document
+   or a live setting has changed. How:
+   [references/remote-upgrade.md](references/remote-upgrade.md#compare-the-live-node-with-the-document).
+5. **Preview before the act.** `cores`, `dry-boot` and `preflight` before
    `run`; `store-migrate-dry` before `store-migrate`; `host-status` and the
    `-dry` twin before `isolate` or `isolate-undo`; `ship-logs-dry` before
    `ship-logs`. A refusal is read and resolved, never routed around.
-5. **Going live takes two keys, both the operator's**: `engine.dry_run: false`
+6. **Going live takes two keys, both the operator's**: `engine.dry_run: false`
    in the committed document, and a start (`just start`, or `--start` on the
    launch). Every host document already holds the first, so on one the start is
    the only key left. Never flip the first or add the second to a command on
    your own reading of the task.
-6. **An example document is its strategy repository's.** It matches the
+7. **An example document is its strategy repository's.** It matches the
    original byte for byte with only its comments changed: change the
    original there, then bring it across. A host document, `node.yaml.prod`
    or `node.yaml.uat`, is live configuration authored here;
    `.claude/settings.json` asks before an edit of a `.prod` one.
-7. **A node is stopped by `just term` and nothing else.** No `kill -9`, no
+8. **A node is stopped by `just term` and nothing else.** No `kill -9`, no
    `systemctl kill`; systemd refuses `systemctl stop` and `restart` for the
    service. A killed node cancels nothing and leaves its orders at the venue.
-8. **Exposure is settled at the venue.** After any stop, crash or reboot,
+9. **Exposure is settled at the venue.** After any stop, crash or reboot,
    the venue's own open orders and positions are the check, not the node's
    exit code and not the service's state.
 
@@ -276,8 +290,10 @@ them from the journal while it keeps them.
 
 ## What the repository does not define
 
-- How `NODE_BIN` is built and reaches the host. The strategy repositories
-  build a release binary; nothing here ships it. Ask, do not invent a path.
+- How `NODE_BIN` is built and reaches the host. For strategy-market-maker,
+  from a dev machine through `remote.py`, it is
+  [references/remote-upgrade.md](references/remote-upgrade.md); for another
+  strategy ask, do not invent a path.
 - A recipe for the wider `adopted: true` drain.
 - Monitoring. A node's exporter and alerts are in its document; the scrape,
   rules and dashboards live in the monitor repositories. `ship-logs` sends
@@ -309,6 +325,9 @@ them from the journal while it keeps them.
 13. A host whose every housekeeping core is an isolated core's SMT sibling
     has no spare core: `preflight` refuses it, since the copier may not
     share a physical core with a pinned thread.
-14. A quote-wide week set over the control server lives in `mm.state`
+14. A restart drops every switch and section set over the control server, and
+    a symbol the document has `active_at_boot: false` comes back quoting
+    nothing on a healthy node. Rule 4's compare shows both.
+15. A quote-wide week set over the control server lives in `mm.state`
     alone: a reboot, `store-reinit` or `state-reinit` puts back the week in
     `quote-wide.json`.

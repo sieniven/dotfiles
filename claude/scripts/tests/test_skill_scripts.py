@@ -1,11 +1,14 @@
-"""Tests for the scripts bundled with the debugging skills.
+"""Tests for the scripts bundled with the skills.
 
 Run: python3 -m unittest discover -s claude/scripts/tests
 """
+import base64
 import contextlib
 import glob
+import gzip
 import importlib.util
 import io
+import json
 import os
 import shutil
 import tempfile
@@ -206,6 +209,164 @@ class Catalogue(unittest.TestCase):
         self.assertEqual(args[0], "target: crate::trace::OMS")
         self.assertEqual(catalog.literal(args[-1]), "a request has waited on the venue past the bound")
         self.assertEqual(catalog.strip_comments("a // b\nc")[:2], "a ")
+
+
+@unittest.skipUnless(importlib.util.find_spec("yaml"), "PyYAML is not installed")
+class LiveDiff(unittest.TestCase):
+    DOCUMENT = """
+strategy:
+  symbols:
+    - name: aaa
+      active_at_boot: false
+      account: !env ACCOUNT
+      pricing: {bps: 1.50, since: 16:00}
+      ladder:
+        - {size: 1}
+        - {size: 2}
+    - name: bbb
+      pricing: {bps: 2}
+"""
+
+    def setUp(self):
+        self.diff = load("strategy-deployment", "live_diff")
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.config = [
+            {"symbol": "aaa", "tuned": [], "config": {
+                "name": "aaa", "active_at_boot": False, "account": "!env ACCOUNT",
+                "pricing": {"bps": "1.5", "since": "16:00"}, "ladder": [{"size": "1"}, {"size": "2.0"}]}},
+            {"symbol": "bbb", "tuned": [], "config": {"name": "bbb", "pricing": {"bps": "2", "cap": None}}},
+        ]
+        self.status = [{"symbol": "aaa", "active": False}, {"symbol": "bbb", "active": True}]
+        self.windows = [
+            {"symbol": "aaa", "quote_wide_utc": {"mon": ["01:00-02:00"]}, "persisted": True},
+            {"symbol": "bbb", "quote_wide_utc": {}, "persisted": True},
+        ]
+        self.kill = 'pgd_risk_kill_switch{exchange="x",symbol="A-1"} 0\npgd_risk_kill_switch{exchange="y",symbol="A-2"} 0\n'
+
+    def write(self, name, text):
+        path = os.path.join(self.dir, name)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        return path
+
+    def capture(self, **replaced):
+        """As a session returns it: a banner, and base64 wrapped at the terminal's width."""
+        text = "Starting session with SessionId: x\n"
+        for name, rows in (("config", self.config), ("status", self.status), ("quote_wide", self.windows), ("kill", None)):
+            reply = self.kill if name == "kill" else json.dumps({"result": {"reply": {name: rows}}})
+            packed = base64.b64encode(gzip.compress(replaced.get(name, reply).encode())).decode()
+            text += "@@%s\n%s\n" % (name, "\n".join(packed[i:i + 60] for i in range(0, len(packed), 60)))
+        return self.write("capture", text + "@@end\n\nExiting session with sessionId: x.\n")
+
+    def compare(self, *more):
+        return run(self.diff, [self.capture(), self.write("node.yaml", self.DOCUMENT), *more])
+
+    def test_equal_values_written_differently_are_the_document(self):
+        self.assertEqual(self.compare(), (0, "aaa: as the document\nbbb: as the document\n"))
+
+    def test_a_changed_value_and_a_list_of_another_length_differ(self):
+        self.config[0]["config"]["pricing"]["bps"] = "3"
+        self.config[0]["config"]["ladder"].pop()
+        code, out = self.compare()
+        self.assertEqual(code, 1)
+        self.assertIn('differs   pricing.bps: live "3", document "1.50"', out)
+        self.assertIn("differs   ladder: ", out)
+
+    def test_a_key_on_one_side_alone_is_never_a_match(self):
+        del self.config[0]["config"]["pricing"]["since"]
+        self.config[1]["config"]["pricing"]["follow"] = False
+        code, out = self.compare()
+        self.assertEqual(code, 1)
+        self.assertIn('differs   pricing.since: live (no key), document "16:00"', out)
+        self.assertIn("unstated  pricing.follow: live false", out)
+        self.config[0]["config"]["pricing"]["since"] = "16:00"
+        self.assertEqual(self.compare()[0], 1, "unstated alone needs reading")
+
+    def test_a_value_set_live_that_the_document_has_no_key_for_differs(self):
+        guards = {"drawdown": {"limit": "5"}, "jump": {"enabled": False}}
+        self.config[1]["config"]["maker"] = {"rwa": {"guards": guards}}
+        self.config[1].update(tuned=["guards"], document={"guards": {"drawdown": None, "jump": {"enabled": True}}})
+        code, out = self.compare()
+        self.assertEqual(code, 1)
+        self.assertIn("differs   maker: ", out)
+        self.assertNotIn("unstated", out)
+
+    def test_every_spelling_of_a_yaml_boolean_is_the_switch(self):
+        self.status[0]["active"] = True
+        for spelling in ("false", "False", "FALSE"):
+            document = self.write("node.yaml", self.DOCUMENT.replace("active_at_boot: false", "active_at_boot: " + spelling))
+            code, out = run(self.diff, [self.capture(), document])
+            self.assertEqual(code, 1, spelling)
+            self.assertIn("switch    on now, off after a restart", out)
+
+    def test_a_symbol_switched_on_by_hand_goes_off(self):
+        self.status[0]["active"] = True
+        code, out = self.compare()
+        self.assertEqual(code, 1)
+        self.assertIn("switch    on now, off after a restart", out)
+
+    def test_a_symbol_whose_document_leaves_the_switch_out_starts_on(self):
+        self.status[1]["active"] = False
+        self.assertIn("switch    off now, on after a restart", self.compare()[1])
+
+    def test_a_raise_and_a_tuned_section_are_notes_and_the_override_is_not(self):
+        self.status[1].update(day_allowance="25", drawdown_limit="75")
+        self.config[1].update(tuned=["pricing"], document={"pricing": {"bps": "9"}})
+        code, out = self.compare()
+        self.assertEqual(code, 0, out)
+        self.assertIn("kept      day_allowance 25, drawdown_limit 75", out)
+        self.assertIn("tuned     pricing", out)
+        self.status[1]["guards"] = [{"guard": "wide_override", "on": True}]
+        code, out = self.compare()
+        self.assertEqual(code, 1)
+        self.assertIn("override  on now", out)
+
+    def test_windows_are_compared_only_with_the_file_named(self):
+        filed = self.write("quote-wide.json", json.dumps({"aaa": {"quote_wide_utc": {"mon": [], "fri": ["03:00-04:00"]}}}))
+        self.assertEqual(self.compare()[0], 0)
+        code, out = self.compare("--quote-wide", filed)
+        self.assertEqual(code, 1)
+        self.assertIn('windows   mon: only live ["01:00-02:00"], only in the file []', out)
+        self.assertIn('windows   fri: only live [], only in the file ["03:00-04:00"]', out)
+
+    def test_windows_in_no_state_file_are_dropped_even_where_the_file_has_them(self):
+        self.windows[0]["persisted"] = False
+        filed = self.write("quote-wide.json", json.dumps({"aaa": {"quote_wide_utc": {"mon": ["01:00-02:00"]}}}))
+        code, out = self.compare("--quote-wide", filed)
+        self.assertEqual(code, 1)
+        self.assertIn("windows   the live ones are in no state file", out)
+
+    def test_a_tripped_kill_switch_needs_reading_and_no_series_is_an_error(self):
+        self.kill = self.kill.replace('"A-2"} 0', '"A-2"} 1')
+        code, out = self.compare()
+        self.assertEqual(code, 1)
+        self.assertIn('tripped: exchange="y",symbol="A-2"', out)
+        self.assertNotIn("A-1", out)
+        self.kill = ""
+        self.assertEqual(self.compare()[0], 2)
+
+    def test_a_symbol_with_no_status_is_an_error_not_a_match(self):
+        self.status.pop()
+        self.assertEqual(self.compare()[0], 2)
+        self.status.append({"symbol": "bbb"})
+        self.assertEqual(self.compare()[0], 2)
+
+    def test_a_symbol_on_one_side_alone_differs(self):
+        self.config.pop()
+        code, out = self.compare()
+        self.assertEqual(code, 1)
+        self.assertIn("bbb:\n    differs   only in the document", out)
+
+    def test_an_unreadable_input_is_an_error_not_a_match(self):
+        document = self.write("node.yaml", self.DOCUMENT)
+        self.assertEqual(run(self.diff, [self.write("empty", "refused\n"), document])[0], 2)
+        self.assertEqual(run(self.diff, [self.capture(status='{"error": {"code": 1}}'), document])[0], 2)
+        cut = self.capture()
+        with open(cut, encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertEqual(run(self.diff, [self.write("cut", text[:text.index("@@quote_wide") + 30]), document])[0], 2)
+        self.assertEqual(run(self.diff, [self.capture(), self.write("other.yaml", "engine: {}\n")])[0], 2)
 
 
 if __name__ == "__main__":

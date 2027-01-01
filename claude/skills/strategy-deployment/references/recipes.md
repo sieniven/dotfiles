@@ -97,7 +97,8 @@ aside as `logs/<s>.log-<YYYYMMDD-HHMMSS>`, all but the newest of those
 gzipped, seven kept.
 
 The repository denies `just control *` whole, the reading commands included,
-so a control-plane read other than `just status` is the operator's to run.
+so a control-plane read other than `just status` is the operator's to run, or
+that of the session they ask for it by name ([remote-upgrade.md](remote-upgrade.md)).
 
 ## Control commands
 

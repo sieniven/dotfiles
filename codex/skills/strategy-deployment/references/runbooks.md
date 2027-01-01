@@ -100,13 +100,15 @@ starts with `just term` for every node; `just reboot` refuses otherwise.
 ## A new binary
 
 Building the binary and getting it onto the host is not defined in this
-repository: ask how it is done on this host. Keep each build at its own
-path, so the previous one stays for a rollback. A document and the binary
-that reads it change together: a binary refuses a key it does not know and
-one it requires that is missing.
+repository. For strategy-market-maker, from a dev machine, it is
+[remote-upgrade.md](remote-upgrade.md); for another strategy, ask. Keep each
+build at its own path, so the previous one stays for a rollback. A document and
+the binary that reads it change together: a binary refuses a key it does not
+know and one it requires that is missing.
 
 | Step | Command | Mark |
 | --- | --- | --- |
+| 0 | compare the live node with the new document, tell the user each difference, wait for their answer: [remote-upgrade.md](remote-upgrade.md#compare-the-live-node-with-the-document) | reads the node |
 | 1 | `just stop <s>`, then `just status <s>` until `Ready` | pulls |
 | 2 | `just term <s>` | ends |
 | 3 | the operator points `NODE_BIN` in `.env` at the new binary, the documents and `quote-wide.json` in place | operator |
@@ -122,7 +124,9 @@ one it requires that is missing.
 A binary whose state file differs from the one in the store refuses it, so
 `README.md` makes the file again at every binary change; step 7 loses each
 symbol's day start and every week set over the control server since, and is
-the operator's call. Check the venue between steps 2 and 9: nothing is
+the operator's call. A build that keeps the file's layout opens it as it is
+([remote-upgrade.md](remote-upgrade.md#restart) says how to tell), so say so when
+putting step 7 to them. Check the venue between steps 2 and 9: nothing is
 working the account in that window.
 
 ## A changed document
@@ -135,6 +139,7 @@ strategy parameter do not.
 
 | Step | Command | Mark |
 | --- | --- | --- |
+| 0 | compare the live node with the new document, tell the user each difference, wait for their answer: [remote-upgrade.md](remote-upgrade.md#compare-the-live-node-with-the-document) | reads the node |
 | 1 | change the document (an example in the strategy repository first, then brought across; a host document here), commit | repo |
 | 2 | `just stop <s>`, wait for `Ready`, `just term <s>` | pulls, ends |
 | 3 | `just dry-boot <s>` | binary |
@@ -190,7 +195,8 @@ resting order at the venue with nothing managing it.
 A rollback is a launch of the previous binary and the previous document,
 in the order `README.md` gives a binary change.
 
-1. `just stop <s>`, `just term <s>`.
+1. Compare the live node with the document going back in, as in step 0 of
+   [a new binary](#a-new-binary), then `just stop <s>`, `just term <s>`.
 2. The operator points `NODE_BIN` back at the previous build; the document
    is restored with `git revert` of the commit that changed it.
 3. `just dry-boot <s>`.
