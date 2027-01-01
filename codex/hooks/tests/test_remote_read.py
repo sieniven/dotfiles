@@ -18,6 +18,9 @@ READS = [
     "awk \"NR%60==1\" f", "awk '{print $1, $NF}' f", "gzip -c f | base64 -w0; echo", "sha256sum f | cut -c1-12", "ls # note\ncat x",
     "cat <(zcat a) 2>/dev/null", "cat x &>/dev/null", "echo \"$(date -u)\" $((1+2))", "git -C ~/r log --oneline -3; git status -sb",
     "nice -n 19 ionice -c3 timeout 90 tail -c 300 f", "ps -eo pid,args", "echo \"12-\\$d\"",
+    "curl -s -o /dev/null -w '%{http_code}' http://localhost:9464/metrics", "awk '$3>5 {print $1}' f", "find /var/log -name '*.log' -mtime -1",
+    "ss -tlnp", "date -d@1700000000", "journalctl -u x --since -12h -n 20", "journalctl -n100 -u x",
+    "sort *.log | uniq -c", "cat a.{1,2}", "tail -n +5 x", "tail -5 x", "systemctl status 'app*'",
 ]
 NOT_READS = {
     "a write": ["cat x > y", "cat x >> y", "cat x >| y", "cat x &> y", "cat x >&y", "cat x <>y", "cat x 2>y", "cat x | tee y", "ls |& tee y"],
@@ -37,8 +40,19 @@ NOT_READS = {
     "curl": ["curl -X POST 127.0.0.1:9009/rpc", "curl -d x 127.0.0.1:9009", "curl --data-urlencode a=b 127.0.0.1:9009/rpc", "curl http://example.com/",
              "curl http://127.0.0.1@example.com/", "curl http://169.254.169.254/latest/", "curl http://10.0.0.5/api/v1/admin/tsdb/delete_series",
              "curl http://10.0.0.5/restart", "curl http://$h/metrics"],
-    "without end": ["tail -f x", "tail -5f x", "tail -F x", "tail --follow x", "journalctl -fu x"],
+    "without end": ["tail -f x", "tail -5f x", "tail -F x", "tail --follow x", "journalctl -fu x", "journalctl -fn100 -u x", "journalctl -u x -f"],
     "the journal": ["journalctl --vacuum-time=1d", "journalctl --rotate", "journalctl --cursor-file=x"],
+    "a second file or option from a glob or a brace": ["uniq -c /var/log/a/*.log", "uniq a{1,2}.log", "sort {-o,f} g", "sed {-i,p} f"],
+    "the first of two outputs": ["curl -s -o /tmp/a -o /dev/null http://localhost:9464/metrics"],
+    "an output in a format": ["curl -w '%output{f}' 127.0.0.1/", "curl -w @f 127.0.0.1/"],
+    "commands taken for arithmetic": ["n=$((systemctl stop x; ls) | (wc -l)); echo $n", "echo $((a[$(rm x)]))"],
+    "an evaluated subscript": ["test -v 'a[$(rm x)]'", "printf -v 'a[$(rm x)]' y"],
+    "a default that runs": ["echo ${x:-<(rm y)}"],
+    "an operand that looks like an option": ["gzip -- -c"],
+    "an abbreviated option": ["journalctl --up", "journalctl --se", "journalctl --sm", "journalctl --vac=1d", "systemctl --ho=h status"],
+    "find": ["find . -delete", "find . -exec rm {} ;", "find . -fprint f", "find . -execdir rm {} +"],
+    "ss": ["ss -K dst 1.2.3.4", "ss -D f"],
+    "a print into a file": ["awk '$3>5 {print > \"f\"}' x", "awk '{print \"a;b\" > \"f\"}' x", "awk '/\"/ {print > \"f\"}' x", "awk '{f=1; print $1 > f}' x"],
     "an environment": ["systemctl show x", "systemctl show x -p Environment", "ps auxe"],
 }
 
@@ -58,11 +72,26 @@ class RemoteReadTest(unittest.TestCase):
             self.assertTrue(any(os.path.basename(p) == ".env" for p in remote_read.paths(cmd)), cmd)
 
     def test_python_that_cannot_leave_the_machine(self):
-        for code in ["import re, json\nprint('prod')", "from pathlib import Path; Path('a').write_text('prod')", "print(1)"]:
+        for code in ["import re, json\nprint('prod')", "from pathlib import Path; Path('a').write_text('prod')", "print(1)",
+                     "s = 'from .hosts import prod'", "s = 'import ...'", "import re; re.compile('system')", "s = 'subprocess ssh prod'"]:
             self.assertTrue(remote_read.python_stays_here(code), code)
         for code in ["import subprocess", "import os; os.system('x')", "import json, socket", "from helper import go", "import os as o; o.popen('x')",
-                     "__import__('subprocess')", "exec(open('x').read())", "import polars\nimport boto3", "import os; os.execvp('a', b)"]:
+                     "__import__('subprocess')", "exec(open('x').read())", "import polars\nimport boto3", "import os; os.execvp('a', b)",
+                     "from os import system; system('x')", "from os import system as s; s('x')", "from os import *", "from .hosts import prod", "from . import a",
+                     "import sys; sys.modules['os']", "f = getattr", "().__class__.__subclasses__()", "not python at all (", "import os; f = os.popen"]:
             self.assertFalse(remote_read.python_stays_here(code), code)
+
+    def test_heredoc_bodies(self):
+        self.assertTrue(remote_read.heredocs_stay_here("python3 - <<'E'\nprint('prod')\nE\nls"))
+        self.assertTrue(remote_read.heredocs_stay_here("cat > a.sh <<'X'\nssh prod ls\nX\npython3 - <<'E'\nprint('prod')\nE"))
+        for cmd in ["cat <<'X' | sh\nssh prod rm x\nX\npython3 - <<'E'\nprint(1)\nE", "python3 - <<E\nprint('$(ssh prod x)')\nE", "python3 - <<'E'\nimport subprocess\nE", "cat <<'E'\nsome prose\nE", "python3 -"]:
+            self.assertFalse(remote_read.heredocs_stay_here(cmd), cmd)
+
+    def test_dollar_quotes(self):
+        for text in ["ls $'a\\nb'", "ls 'x'$'\\n'", "# it's\nls $'a'"]:
+            self.assertTrue(remote_read.has_dollar_quotes(text), text)
+        for text in ["sed 's/x$'", "grep 'a$' f", "echo \"$x\" '$'", "echo \\$'a'", "# a $'b'"]:
+            self.assertFalse(remote_read.has_dollar_quotes(text), text)
 
 
 if __name__ == "__main__":

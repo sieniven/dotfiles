@@ -18,8 +18,8 @@ Checks (ids for CLAUDE_HOOKS_DISABLE, prefixed `bash-guard:`):
                      inside a linked git worktree, and when CARGO_TARGET_DIR or
                      --target-dir sends build output under $HOME outside the checkout
   destructive  deny  `rm -r` of /, ~ or an ancestor of ~; ask for `rm -r .`/`..`/`*`
-                     or of the working directory, outside ~/.cache/claude-scratch and the
-                     session scratchpads, and for docker volume/system prune
+                     or of the working directory (by its full path it passes inside
+                     ~/.cache/claude-scratch and the session scratchpads), and for docker volume/system prune
   git-discard  ask   `git reset --hard`, `git clean -f`, `git checkout/restore .` or of a file
                      with unstaged changes
   secrets      deny  committing private keys, known token formats, .env/key files;
@@ -292,6 +292,7 @@ class Ctx:
         self.added_paths = None  # None: no `git add` seen; [] : add-all
         self.add_all = False
         self.depth = 0
+        self.unread = False  # the command has quotes this parser does not decode
         self.words = {}  # a word as parsed -> as written; None when two differ only in what parsing loses
         self.vars = {}  # NAME=value commands seen so far; None once a name has held two values
 
@@ -552,14 +553,12 @@ def check_rm(argv, ctx, findings):
             findings.add(DENY, "destructive", "`rm -r %s` would delete the root or home directory." % t)
             continue
         if t in (".", "./", "..", "../", "*", "./*", "../*"):
-            if in_scratch(resolve(ctx.cwd, t.rstrip("*") or ".")):
-                continue
             findings.add(ASK, "destructive", "`rm -r %s` deletes the current or parent directory contents." % t)
             continue
         path = resolve(ctx.cwd, t)
         if path == "/" or path == HOME or HOME.startswith(path.rstrip("/") + "/") or path in SYSTEM_DIRS:
             findings.add(DENY, "destructive", "`rm -r %s` would delete a system, home, or ancestor-of-home directory." % t)
-        elif (ctx.cwd == path or ctx.cwd.startswith(path.rstrip("/") + "/")) and not in_scratch(path):
+        elif (ctx.cwd == path or ctx.cwd.startswith(path.rstrip("/") + "/")) and not (t.startswith(("/", "~", "$HOME", "${HOME}")) and in_scratch(path)):
             findings.add(ASK, "destructive", "`rm -r %s` deletes an ancestor of the working directory." % t)
 
 
@@ -614,11 +613,13 @@ def remote_named_hosts():
 
 def names_read_only_host(text):
     """The read-only host that `text` names as a whole word, or None. A directory of that name inside
-    a local path (`runs/prod/log.gz`) is not the host; `user@prod/`, `prod:/` and `//prod/` are."""
+    a local path (`runs/prod/log.gz`), or a folder of scratch, is not the host; `user@prod/`, `prod:/`, `//prod/`
+    and a path that ends in it (`envs/prod`) are."""
     for host in sorted(remote_named_hosts() - remote_dev_hosts()):
         for m in re.finditer(r"(?<![\w.-])%s(?![\w-]|\.\w)" % re.escape(host), text):
-            before, after = text[:m.start()], text[m.end():m.end() + 1]
-            if before.endswith("//") or not before.endswith("/") and (after != "/" or before.endswith("@")):
+            word = re.search(r"\S*$", text[:m.start()]).group()
+            folder = text[m.end():m.end() + 1] == "/" and not word.endswith(("//", "@"))
+            if not folder and not (word.endswith("/") and ".cache/claude-scratch/" in word):
                 return host
     return None
 
@@ -666,7 +667,7 @@ def check_heredoc_host(command, findings):
         for raw in split_simple_commands(command):
             argv, _ = unwrap(raw, Findings())
             head = os.path.basename(argv[0]) if argv else ""
-            if head.startswith("python") and remote_read.python_stays_here(command):
+            if head.startswith("python") and remote_read.heredocs_stay_here(command):
                 continue
             if head in SHELLS or INTERPRETERS.match(head):
                 findings.add(ASK, "remote", REMOTE_MSG % ("%s with a here-document" % head, host, ", ".join(sorted(remote_dev_hosts())) or "none set"))
@@ -726,7 +727,7 @@ def check_ssh(argv, ctx, findings, dev):
         return
     host, remote = remote_host(args[i]), " ".join(args[i + 1:])
     written = [ctx.words.get(a) for a in args[i + 1:]]
-    written = None if None in written or "<<" in remote else " ".join(written)
+    written = None if ctx.unread or None in written or "<<" in remote else " ".join(written)
     if remote_exempt(host, dev):
         if remote:
             analyze(remote, ctx, findings, depth=ctx.depth + 1, remote_only=True)
@@ -1286,8 +1287,10 @@ def check_agent_commands(raw, argv, ctx, findings):
 def note_words(command, ctx):
     """Keep each word of `command` as the shell has it beside the form tokenize() gives it, which turns a
     newline and a backquote into ` ; `: what runs on a host is judged from the first."""
+    written = strip_heredocs(ctx.words.get(command) or command)
+    ctx.unread = ctx.unread or remote_read.has_dollar_quotes(written)
     try:
-        lex = shlex.shlex(strip_heredocs(ctx.words.get(command) or command), posix=True, punctuation_chars=True)
+        lex = shlex.shlex(written, posix=True, punctuation_chars=True)
         lex.whitespace_split = True
         words = list(lex)
     except ValueError:

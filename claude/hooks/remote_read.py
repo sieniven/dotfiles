@@ -11,11 +11,12 @@ subshell or a substitution included, and it writes no file but /dev/null. A
 command that can also write is a read only in the forms its rule below names.
 
 Not followed, so never a read: a here-document, a function, `case`, backquotes,
-`$'..'`, a command named by a variable, `xargs`, an interpreter.
+`$'..'`, a word that is a brace list, a command named by a variable, `xargs`, an interpreter.
 Not seen: an option held in a variable (`cat $x` with x=-n is the same text as
 with a file name), and what a service does on a GET.
 """
 
+import ast
 import os
 import re
 
@@ -24,6 +25,11 @@ EXP = "\x01"  # stands for the `$` of an expansion, so a literal `$` in a patter
 
 class Unclear(Exception):
     """The reader met something it does not follow."""
+
+
+class Word(str):
+    """A word of a command; `wide` when a glob or a brace in it may make several words of it."""
+    wide = False
 
 
 class Command:
@@ -50,8 +56,9 @@ class _Reader:
         if self.peek(2) == "((":
             self.at += 2
             inner = self.until("))")
-            if "$(" in inner or "`" in inner:
-                raise Unclear("a command inside arithmetic")
+            # bash runs `$((a; b) | (c))` as commands: only plain arithmetic is taken for arithmetic.
+            if not re.fullmatch(r"[\w\s$+*/%?:,()-]*", inner) or "$(" in inner or inner.count("(") != inner.count(")"):
+                raise Unclear("arithmetic")
             return EXP
         if self.peek() == "(":
             self.at += 1
@@ -60,7 +67,7 @@ class _Reader:
         if self.peek() == "{":
             self.at += 1
             inner = self.until("}")
-            if re.search(r"[$`'\"\\]", inner):
+            if re.search(r"[$`'\"\\<>()]|@[A-Za-z]", inner):
                 raise Unclear("a nested expansion")
             return EXP
         if re.match(r"[A-Za-z0-9_@*#?$!-]", self.peek() or " "):
@@ -88,17 +95,19 @@ class _Reader:
 
     def commands(self, close=""):
         """Read up to `close`, adding each simple command to self.out."""
-        cmd, word, bare, pending = Command(), None, True, None
+        cmd, word, bare, wide, pending = Command(), None, True, False, None
 
         def end_word():
-            nonlocal word, bare, pending
+            nonlocal word, bare, wide, pending
             if word is not None:
+                word = Word(word)
+                word.wide = wide
                 if pending is None:
                     cmd.argv.append(word)
                 elif not (pending == ">&" and re.fullmatch(r"\d+|-", word)) and pending != "<<<":
                     (cmd.writes if ">" in pending else cmd.reads).append(word)
                 pending = None
-            word, bare = None, True
+            word, bare, wide = None, True, False
 
         def end_command():
             nonlocal cmd
@@ -167,7 +176,9 @@ class _Reader:
                     raise Unclear("$-quotes")
                 word, bare = (word or "") + self.expansion(), False
             else:
-                word = (word or "") + c
+                if c == "{" and word is None and not re.match(r"[\s}]", self.peek() or " "):
+                    raise Unclear("a word that is a list")  # `{-o,f}`: an option out of nowhere
+                word, wide = (word or "") + c, wide or c in "*?[{"
 
 
 def parse(text):
@@ -194,40 +205,59 @@ ASSIGN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=")
 LOADED = re.compile(r"PATH|IFS|ENV|LD_.*|GIT_.*|BASH.*|SYSTEMD_.*|.*PAGER|.*OPEN|.*EDITOR|.*_OPTIONS")
 
 
+class Options:
+    def __init__(self):
+        self.operands, self.flags, self.values = [], [], []
+
+    def given(self, *names):
+        """Every value these options were given, in order."""
+        return [v for o, v in self.values if o in names]
+
+
 def options(args, flags, valued="(?!)"):
-    """(operands, {option: value}) when every option matches `flags`, or `valued` with the next
-    word as its value; None when one does not. An operand that may expand to an option is one too many."""
-    operands, values, i = [], {}, 0
+    """The arguments sorted out, when every option matches `flags`, or `valued` with the next word as its
+    value; None when one does not, or when a variable stands where an option could."""
+    got, i = Options(), 0
     while i < len(args):
         a = args[i]
         if a == "--":
-            return operands + args[i + 1:], values
+            got.operands += args[i + 1:]
+            break
         if a.startswith(EXP):
             return None
         if not a.startswith("-") or a == "-":
-            operands.append(a)
+            got.operands.append(a)
         elif re.fullmatch(valued, a):
             i += 1
             if i == len(args):
                 return None
-            values[a] = args[i]
-        elif not re.fullmatch(flags, a):
+            got.values.append((a, args[i]))
+        elif re.fullmatch(flags, a):
+            got.flags.append(a)
+        else:
             return None
         i += 1
-    return operands, values
+    return got
 
 
 def _tail(args):
-    return not any(re.match(r"-[A-Za-z0-9]*[fF]|--f", a) for a in args)
+    return options(args, r"-[qvz]*[cn][+-]?\d+\w?|-[qvz]+|-\d+|--(lines|bytes)=[+-]?\w+|--quiet|--silent|--verbose",
+                   r"-[qvz]*[cn]|--lines|--bytes") is not None
+
+
+_JOURNAL_VALUED = "since|until|unit|user-unit|output|lines|grep|priority|identifier|boot|cursor|after-cursor|field|output-fields|facility|directory|file"
 
 
 def _journalctl(args):
-    return not any(re.match(r"-[A-Za-z]*f[A-Za-z]*$|--(fo|fl|rot|syn|rel|smart|set|upd|vac|cursor-f)", a) for a in args)
+    return options(
+        args, r"-[aeklmqrx]+|-[aeklmqrx]*[bcDFgnoptuSU].*|--(%s)=.*|--(no-pager|list-boots|disk-usage|reverse|utc|all|full|no-full|quiet"
+        r"|dmesg|no-tail|no-hostname|show-cursor|header|fields|merge|catalog|system|user|boot|lines|case-sensitive(=\w+)?)" % _JOURNAL_VALUED,
+        r"-[aeklmqrx]*[cDFgoptuSU]|--(%s)" % _JOURNAL_VALUED.replace("|lines", "").replace("|boot", "")) is not None
 
 
 def _date(args):
-    got = options(args, r"-u|--utc|-R|-I\w*|--iso-8601(=\w+)?|--date=.*|--rfc-3339=\w+", "-d|--date|-r")
-    return got is not None and all(o.startswith("+") for o in got[0])  # a bare operand sets the clock
+    got = options(args, r"-u|--utc|-R|-I\w*|-d.+|--iso-8601(=\w+)?|--date=.*|--rfc-3339=\w+", "-d|--date|-r")
+    return got is not None and all(o.startswith("+") and not o.wide for o in got.operands)  # a bare operand sets the clock
 
 
 def _sort(args):
@@ -236,12 +266,21 @@ def _sort(args):
 
 def _uniq(args):
     got = options(args, r"-[cdDiuz]+|-[fsw]\d+", "-[fsw]")
-    return got is not None and len(got[0]) <= 1  # the second operand is the output
+    # The second operand is the output, and a glob may be two.
+    return got is not None and len(got.operands) <= 1 and not any(o.wide for o in got.operands)
 
 
 def _gzip(args):
     got = options(args, r"-[cdklt1-9]+")
-    return got is not None and (not got[0] or any(re.match(r"-\w*[clt]", a) for a in args))
+    return got is not None and (not got.operands or any(re.search("[clt]", f) for f in got.flags))
+
+
+def _find(args):
+    return not any(re.match(r"-(exec|ok|delete|fprint|fls|files0)", a) for a in args) and not any(a.startswith(EXP) for a in args[1:])
+
+
+def _ss(args):
+    return options(args, r"-[tuxlnpaoemis46HO]+") is not None
 
 
 _PART = r"(?:\\.|(?!(?P=%s))[^\\\n])*"
@@ -273,16 +312,21 @@ def _sed(args):
         else:
             operands.append(args[i])
         i += 1
-    return all(map(_sed_script, scripts or operands[:1])) and bool(scripts or operands)
+    scripts = scripts or operands[:1]
+    return bool(scripts) and all(_sed_script(x) and not x.wide for x in scripts)
 
 
 def _awk(args):
     got = options(args, r"-F.+", "-[Fv]")
-    if got is None or not got[0]:
+    if got is None or not got.operands or got.operands[0].wide:
         return False
-    program = re.sub(EXP + r"(?=\d|N[FR]\b)", "$", got[0][0])
-    writes = re.search(r"system|getline|@|" + EXP, program) or re.search(r"(?<!\|)\|(?!\|)", program)
-    return not writes and not ("print" in program and ">" in program)
+    program = re.sub(EXP + r"(?=\d|N[FR]\b)", "$", got.operands[0])
+    if re.search(r"system|getline|@|" + EXP, program) or re.search(r"(?<!\|)\|(?!\|)", program):
+        return False
+    if "print" not in program or ">" not in program:
+        return True
+    # A `>` beside a print is a comparison only where no quote or pattern can hide the end of the statement.
+    return not re.search(r"[\"/]|print[^;}]*>", program)
 
 
 _LOOPBACK = r"(?:https?://)?(?:127\.0\.0\.1|localhost)(?::\d+)?(?:/.*)?"
@@ -293,27 +337,29 @@ _PROMETHEUS = _PRIVATE + r"/api/v1/(?:query|query_range|series|labels|label/[\w.
 
 def _curl(args):
     got = options(args, r"-[sSfgG]+|--silent|--show-error|--fail|--get|--compressed|--globoff",
-                  r"-[sSfgG]*m|--max-time|--connect-timeout|--data-urlencode|-o|--output")
-    if got is None or not got[0]:
+                  r"-[sSfgG]*[mow]|--max-time|--connect-timeout|--data-urlencode|--output|--write-out")
+    if got is None or not got.operands:
         return False
-    urls, values = got
-    if any(values.get(o, "/dev/null") != "/dev/null" for o in ("-o", "--output")):
-        return False
-    if all(re.fullmatch(_PROMETHEUS, u) for u in urls):
+    for option, value in got.values:
+        if (option == "--output" or re.fullmatch("-[a-zA-Z]*o", option)) and value != "/dev/null":
+            return False
+        if (option == "--write-out" or re.fullmatch("-[a-zA-Z]*w", option)) and not re.fullmatch(r"(%\{\w+\}|[\w\s:.,=\\-])*", value):
+            return False  # `%output{file}` writes one
+    if all(re.fullmatch(_PROMETHEUS, u) for u in got.operands):
         return True
-    by_get = "--data-urlencode" not in args or any(re.fullmatch(r"-[sSfg]*G[sSfg]*|--get", a) for a in args)
-    return by_get and all(re.fullmatch(_LOOPBACK, u) or re.fullmatch(_PRIVATE + "/metrics", u) for u in urls)
+    by_get = not got.given("--data-urlencode") or any(f == "--get" or re.fullmatch("-[a-zA-Z]*G[a-zA-Z]*", f)
+                                                     for f in got.flags + [o for o, _ in got.values])
+    return by_get and all(re.fullmatch(_LOOPBACK, u) or re.fullmatch(_PRIVATE + "/metrics", u) for u in got.operands)
 
 
 def _systemctl(args):
     got = options(args, r"--no-pager|--no-legend|--plain|--full|--all|--failed|--value|--user|-[la]+|-n\d+|--(type|state|property|lines)=.+|-p.+",
                   "-p|-n|-t|-o|--property|--lines|--type|--state|--output")
-    if got is None or not got[0]:
+    if got is None or not got.operands:
         return not args
-    verb = got[0][0]
+    verb = got.operands[0]
     if verb == "show":  # without a property it prints the unit's environment
-        named = [args[i + 1] for i, a in enumerate(args[:-1]) if a in ("-p", "--property")]
-        named += [re.sub(r"^(-p|--property=)", "", a) for a in args if re.match(r"-p.|--property=", a)]
+        named = got.given("-p", "--property") + [re.sub("^(-p|--property=)", "", f) for f in got.flags if re.match("-p|--property=", f)]
         return bool(named) and all(re.fullmatch(r"[A-Za-z,]+", n) and "environment" not in n.lower() for n in named)
     return verb in ("status", "cat", "list-units", "list-timers", "list-unit-files", "is-active", "is-enabled", "is-failed")
 
@@ -335,6 +381,7 @@ def _ps(args):
 RULES = {
     "tail": _tail, "journalctl": _journalctl, "date": _date, "sort": _sort, "uniq": _uniq, "gzip": _gzip, "sed": _sed,
     "awk": _awk, "gawk": _awk, "mawk": _awk, "curl": _curl, "systemctl": _systemctl, "git": _git, "ps": _ps,
+    "find": _find, "ss": _ss,
     "hostname": lambda a: not a,
     "sleep": lambda a: len(a) == 1 and a[0].isdigit(),
     "exit": lambda a: len(a) <= 1,
@@ -385,6 +432,8 @@ def command_is_read(argv):
     name, args = os.path.basename(argv[0]), argv[1:]
     if name in CLOSERS:
         return not args
+    if name in ("test", "[", "[[", "printf", "read") and any("$(" in a or "`" in a for a in args):
+        return False  # a subscript in one of these is evaluated: `test -v 'a[$(x)]'`
     if name == "for":
         return len(args) >= 1 and re.fullmatch(r"\w+", args[0]) is not None and args[1:2] in ([], ["in"]) \
             and not LOADED.fullmatch(args[0])
@@ -404,7 +453,7 @@ def is_read(text):
     """True when `text`, run by a shell on another host, only reads there."""
     try:
         return all(command_is_read(c.argv) and all(w == "/dev/null" for w in c.writes) for v in _versions(text) for c in parse(v))
-    except Unclear:
+    except Exception:  # noqa: BLE001 - whatever went wrong, it was not read
         return False
 
 
@@ -425,16 +474,82 @@ def paths(text):
 # Inline Python that names such a host in its text
 
 _TEXT_MODULES = set(
-    "__future__ argparse ast base64 bisect collections contextlib csv dataclasses datetime decimal difflib functools glob gzip"
+    "__future__ argparse base64 bisect collections contextlib csv dataclasses datetime decimal difflib functools glob gzip"
     " hashlib html io itertools json math numpy operator os pandas pathlib polars pyarrow random re shlex shutil statistics"
     " string struct sys tempfile textwrap time typing yaml zlib zoneinfo".split())
-_RUNS = re.compile(r"(?i)\b(run|exec|eval|compile|__import__|popen|getattr|read_sql\w*)\s*\(|\.(system|popen|exec\w*|spawn\w*|posix_spawn\w*|fork\w*)\b")
+_RUNS = re.compile(
+    r"run|system|popen|exec\w*|spawn\w*|posix_spawn\w*|fork\w*|eval|compile|getattr|globals|locals|vars|modules|breakpoint|attrgetter|methodcaller"
+    r"|(read|to)_sql\w*|(read|write)_database\w*|__(?!future__|name__|file__|doc__|main__|init__|len__|iter__|next__|enter__|exit__)\w+")
 
 
 def python_stays_here(code):
     """True when inline Python has no way to reach a host its text names: it imports nothing but modules
     that handle text, files and numbers, and starts no program. An edit of a note about a host is this."""
-    names = [n for group in re.findall(r"\bimport[ \t]+([\w., \t]+)", re.sub(r"\bfrom[ \t]+([\w.]+)[ \t]+import\b.*", "", code))
-             for n in group.split(",")]
-    names += re.findall(r"\bfrom[ \t]+([\w.]+)[ \t]+import\b", code)
-    return not _RUNS.search(code) and all(n.split(".")[0].split()[0] in _TEXT_MODULES for n in map(str.strip, names) if n)
+    try:
+        for node in ast.walk(ast.parse(code)):
+            names = []
+            if isinstance(node, ast.Import):
+                if any(a.name.split(".")[0] not in _TEXT_MODULES for a in node.names):
+                    return False
+            elif isinstance(node, ast.ImportFrom):
+                if node.level or node.module.split(".")[0] not in _TEXT_MODULES:
+                    return False
+                names = [a.name for a in node.names] if node.module != "re" else []
+                if "*" in names:
+                    return False
+            elif isinstance(node, ast.Name):
+                names = [node.id]
+            elif isinstance(node, ast.Attribute):
+                # re.compile is a pattern; any other compile makes code.
+                names = [] if node.attr == "compile" and isinstance(node.value, ast.Name) and node.value.id == "re" else [node.attr]
+            if any(_RUNS.fullmatch(n) for n in names):
+                return False
+        return True
+    except Exception:  # noqa: BLE001 - what does not parse is not known to stay
+        return False
+
+
+def heredocs_stay_here(command):
+    """python_stays_here for the body of every here-document in `command` but those `cat` copies: text is not run."""
+    lines, bodies, i = command.split("\n"), [], 0
+    while i < len(lines):
+        opened = list(re.finditer(r"(?<!<)<<(-?)[ \t]*(['\"]?)(\w+)\2", lines[i]))
+        line = lines[i]
+        i += 1
+        for m in opened:
+            dash, quote, word = m.groups()
+            # Alone on its line: `cat <<E | sh` runs what it copies.
+            copied = re.fullmatch(r"(.*[;&])?\s*cat\b[^;&|()`]*", line[:m.start()]) and not re.search(r"[|(`]", line[m.end():])
+            body = []
+            while i < len(lines) and (lines[i].strip() if dash else lines[i]) != word:
+                body.append(lines[i])
+                i += 1
+            i += 1
+            text = "\n".join(body)
+            if not quote and ("$(" in text or "`" in text):
+                return False  # the shell runs these before Python sees them
+            if not copied:
+                bodies.append(text)
+    return bool(bodies) and all(map(python_stays_here, bodies))
+
+
+def has_dollar_quotes(text):
+    """True when `text` has `$'..'` or `$\"..\"` outside quotes: the shell decodes it, the guard's parser does not."""
+    i, quote, start = 0, "", True
+    while i < len(text):
+        c = text[i]
+        if c == "\\" and quote != "'":
+            i += 1
+        elif quote:
+            quote = "" if c == quote else quote
+        elif c == "$" and text[i + 1:i + 2] in ("'", '"'):
+            return True
+        elif c in "'\"":
+            quote = c
+        elif c == "#" and start:
+            i = text.find("\n", i)
+            if i < 0:
+                return False
+        start = not quote and i < len(text) and text[i] in " \t\n;|&("
+        i += 1
+    return False

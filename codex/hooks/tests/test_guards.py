@@ -160,19 +160,19 @@ class BashGuardTest(unittest.TestCase):
         self.assertEqual(self.decide("docker system prune -a"), "deny")
         self.assertIsNone(self.decide("rm -f notes.txt"))
 
-    def test_rm_of_the_working_directory_passes_in_scratch_only(self):
+    def test_rm_of_the_working_directory_by_its_full_path_passes_in_scratch(self):
         scratch = os.path.join(self.home, ".cache", "claude-scratch")
         work = os.path.join(scratch, "probe", "tree")
-        os.makedirs(work)
-        for cmd in ["rm -rf ../tree", "rm -rf *", "rm -rf .", "rm -rf ..", "rm -rf %s" % work]:
-            self.assertIsNone(self.decide(cmd, cwd=work), cmd)
-        for cmd in ["rm -rf ../..", "rm -rf %s" % scratch]:
-            self.assertEqual(self.decide(cmd, cwd=work), "deny", cmd)
-        self.assertEqual(self.decide("rm -rf ../*", cwd=os.path.dirname(work)), "deny", "all of scratch")
         other = os.path.join(self.home, "src", "x")
+        os.makedirs(work)
         os.makedirs(other)
-        for cmd in ["rm -rf ../x", "rm -rf *", "rm -rf ."]:
-            self.assertEqual(self.decide(cmd, cwd=other), "deny", cmd)
+        for cmd in ["rm -rf %s" % work, "rm -rf ~/.cache/claude-scratch/probe"]:
+            self.assertIsNone(self.decide(cmd, cwd=work), cmd)
+        # A relative path hangs on a directory the guard may have lost track of: `(cd scratch/x); rm -rf *`.
+        for cmd in ["rm -rf ../tree", "rm -rf *", "rm -rf .", "rm -rf ../..", "rm -rf %s" % scratch]:
+            self.assertEqual(self.decide(cmd, cwd=work), "deny", cmd)
+        self.assertEqual(self.decide("(cd %s && make); rm -rf *" % work, cwd=other), "deny")
+        self.assertEqual(self.decide("rm -rf ~/src/x", cwd=other), "deny")
 
     def test_git_commands_that_discard_work_never_ask(self):
         repo = GitRepo("feat")
@@ -292,19 +292,29 @@ class RemoteGuardTest(unittest.TestCase):
                     "bash x.sh 10.0.0.50", "bash -c \"ssh prod 'ls'\"", "cat > notes.md <<'E'\nprod is live\nE"]:
             self.assertIsNone(self.decide(cmd, env=e), cmd)
 
+    def test_text_that_names_a_host_never_hides_a_denied_command(self):
+        hosts = os.path.join(self.home, "remote-hosts")
+        with open(hosts, "w") as fh:
+            fh.write("prod ssm i-0abc region=x ip=10.0.0.5\n")
+        for first in ["python3 -c \"s='from .hosts import prod'\"; ", "python3 - <<'E'\nt = 'from . import prod'\nE\n", "python3 -c \"(prod\"; "]:
+            for cmd in ["gh pr merge 5", "rm -rf ~", "git push --force origin main", "git commit --no-verify -m x"]:
+                self.assertEqual(self.decide(first + cmd, env={"CLAUDE_REMOTE_HOSTS": hosts}), "deny", first + cmd)
+
     def test_a_host_named_without_being_reached_passes(self):
         hosts = os.path.join(self.home, "remote-hosts")
         with open(hosts, "w") as fh:
             fh.write("prod ssm i-0abc region=x ip=10.0.0.5\n")
         e = {"CLAUDE_REMOTE_HOSTS": hosts}
-        for cmd in ["zcat ~/runs/prod/log.gz", "mkdir -p runs/prod/w", "python3 ~/runs/prod/render.py", "cp prod/a.yaml .",
+        for cmd in ["zcat ~/runs/prod/log.gz", "du -sh ~/.cache/claude-scratch/prod", "python3 -c \"s='from .hosts import prod'\"", "mkdir -p runs/prod/w", "python3 ~/runs/prod/render.py", "cp prod/a.yaml .",
                     "aws ec2 describe-instances --profile x --region y --instance-ids i-0abc", "aws --profile x ssm get-connection-status --target i-0abc",
                     "python3 - <<'E'\nimport re, json\ns = open('notes.md').read()\nopen('notes.md', 'w').write(s + 'prod is live')\nE",
                     "python3 -c \"print('prod')\"", "R=~/.claude/scripts/remote.py; $R prod 'date -u; cat app.log'",
                     "remote.py prod 'systemctl show app -p MainPID; curl -s 127.0.0.1:9464/metrics | grep up'"]:
             self.assertIsNone(self.decide(cmd, env=e), cmd)
         self.assertIsNone(self.decide("remote.py prod 'ls # note\ncat x 2>&1\ndate -u 2>/dev/null'", env=e))
-        for cmd in ["./push.sh ssh://prod/srv", "./push.sh u@prod/srv", "./push.sh prod:/srv", "./push.sh ~/runs/prod/a prod",
+        for cmd in ["./push.sh ssh://prod/srv", "./push.sh u@prod/srv", "./push.sh prod:/srv", "./push.sh ~/runs/prod/a prod", "./deploy.sh envs/prod", "make -C deploy/prod restart",
+                    "ssh prod ls $'a\\nrm y'", "ssh prod 'tail -n1 x'$'\\nsystemctl restart y'", "remote.py prod 'uniq -c *.log'",
+                    "python3 -c \"from os import system; system('ssh prod rm x')\"", "python3 -c \"s='from .hosts import prod'\"; ssh prod 'rm x'",
                     "aws ec2 stop-instances --instance-ids i-0abc", "aws ssm send-command --instance-ids i-0abc",
                     "python3 - <<'E'\nimport subprocess\nsubprocess.run(['ssh', 'prod'])\nE", "python3 - <<'E'\nimport helper\nhelper.go('prod')\nE",
                     "python3 -c \"import os; os.system('ssh prod rm x')\"", "python3 -c \"print(1)\" prod",
