@@ -457,6 +457,8 @@ def _versions(text):
 
 def is_read(text):
     """True when `text`, run by a shell on another host, only reads there."""
+    if any(c not in " \t\n" and (c.isspace() or not c.isprintable()) for c in text):
+        return False  # a carriage return is a letter to a shell and a space to Python: the two part words differently
     try:
         return all(command_is_read(c.argv) and all(w == "/dev/null" for w in c.writes) for v in _versions(text) for c in parse(v))
     except Exception:  # noqa: BLE001 - whatever went wrong, it was not read

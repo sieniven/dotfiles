@@ -53,6 +53,7 @@ NOT_READS = {
     "find": ["find . -delete", "find . -exec rm {} ;", "find . -fprint f", "find . -execdir rm {} +"],
     "ss": ["ss -K dst 1.2.3.4", "ss -D f"],
     "a print into a file": ["awk '$3>5 {print > \"f\"}' x", "awk '{print \"a;b\" > \"f\"}' x", "awk '/\"/ {print > \"f\"}' x", "awk '{f=1; print $1 > f}' x"],
+    "a character bash and Python part words at differently": ["echo x\r# ; rm y", "ls \x0b# ; rm y", "echo x\u00a0# ; rm y", "ls\x00"],
     "an environment": ["systemctl show x", "systemctl show x -p Environment", "ps auxe"],
 }
 
