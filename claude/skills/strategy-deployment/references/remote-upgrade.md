@@ -6,10 +6,14 @@ restart, read back. The recipes and their order are [runbooks.md](runbooks.md)'s
 "A new binary"; this is the part before them and around them, run from the dev
 machine.
 
-Every step on the host is one `~/.claude/scripts/remote.py HOST 'COMMAND'`,
-`HOST` a name in the machine's `remote-hosts`. Which host is which, where its
-binaries and checkout are, and which strategy runs there is the machine's
-`ssh-hosts` skill: read it first, and correct it at the end.
+Every read of the host is one `~/.claude/scripts/remote.py HOST 'COMMAND'`, and
+every change one `remote.py --write HOST 'COMMAND'`: without `--write` the script
+refuses what is not a plain read. A `just` recipe is never a plain read to it,
+`status`, `dry-boot` and the compare's `control` reads included, so each of those
+takes `--write` and the user's word too. `HOST` is a name in the machine's
+`remote-hosts`. Which host is which, where its binaries and checkout are, and
+which strategy runs there is the machine's `ssh-hosts` skill: read it first, and
+correct it at the end.
 
 ## Contents
 
@@ -36,9 +40,8 @@ the new binary" places a file and restarts nothing.
 | `term`, then `run … --start` | pulls every order, then trades | the user naming the restart and the host |
 | a symbol's switch, a document value on the host | what trades | the user naming that value |
 
-- The guard asks at each write. Keep the remote command in the Bash call, where
-  it can be read: a script that calls `remote.py` inside hides the write from
-  the guard, so nothing here is one.
+- The guard asks at each `--write`. Keep the remote command in the Bash call, where
+  the user can read what they are asked about, and not in a script.
 - strategy-deployment's settings deny `just control`, `term` and `run` to an
   agent. The user's word for one action, on one strategy and one host, is the
   one exception, for the session they said it to and never for a subagent. A
@@ -108,7 +111,7 @@ no harm:
 send() {  # HOST CHUNK
   local n=${2##*.} want got; want=$(stat -c %s "$2")
   for try in 1 2 3; do
-    got=$(~/.claude/scripts/remote.py "$1" "mkdir -p ~/.cache/upload && printf %s $(cat "$2") > ~/.cache/upload/c.$n && stat -c size=%s ~/.cache/upload/c.$n" | grep -oE 'size=[0-9]+')
+    got=$(~/.claude/scripts/remote.py --write "$1" "mkdir -p ~/.cache/upload && printf %s $(cat "$2") > ~/.cache/upload/c.$n && stat -c size=%s ~/.cache/upload/c.$n" | grep -oE 'size=[0-9]+')
     [ "$got" = "size=$want" ] && { echo "$n ok"; return; }
   done
   echo "$n FAIL"
@@ -211,7 +214,7 @@ host_file() {  # HOST PATH, under ~/strategy-deployment
   ~/.claude/scripts/remote.py "$1" "echo \"@@\$(gzip -c ~/strategy-deployment/$2 | base64 -w0)@@\"" | tr -d '\r\n' | grep -oP '@@\K[A-Za-z0-9+/=]+(?=@@)' | base64 -d | gunzip
 }
 host_file HOST strategy/<s>/<document> > <dir>/document.yaml
-~/.claude/scripts/remote.py HOST 'cd ~/strategy-deployment; for m in config status quote_wide positions; do echo "@@$m"; just control <s> strategy $m | gzip -c | base64 -w0; echo; done; echo "@@kill"; curl -fsS --max-time 5 127.0.0.1:<port>/metrics | grep ^pgd_risk_kill_switch | gzip -c | base64 -w0; echo; echo "@@end"' > <dir>/before.raw
+~/.claude/scripts/remote.py --write HOST 'cd ~/strategy-deployment; for m in config status quote_wide positions; do echo "@@$m"; just control <s> strategy $m | gzip -c | base64 -w0; echo; done; echo "@@kill"; curl -fsS --max-time 5 127.0.0.1:<port>/metrics | grep ^pgd_risk_kill_switch | gzip -c | base64 -w0; echo; echo "@@end"' > <dir>/before.raw
 ~/.claude/skills/strategy-deployment/scripts/live_diff.py <dir>/before.raw <dir>/document.yaml --quote-wide <dir>/quote-wide.json
 ```
 
@@ -265,7 +268,7 @@ assets or `order_slots`, or the sources. Then the restart is three commands,
 Where neither moved, keep `before.raw` and, with the restart asked for:
 
 ```sh
-~/.claude/scripts/remote.py HOST 'cd ~/strategy-deployment && date -u +%T && just term <s> && just run <s> <document> --start; echo "exit $?"; date -u +%T'
+~/.claude/scripts/remote.py --write HOST 'cd ~/strategy-deployment && date -u +%T && just term <s> && just run <s> <document> --start; echo "exit $?"; date -u +%T'
 ```
 
 - `term` cancels every order on its way out, the same drain as the runbook's

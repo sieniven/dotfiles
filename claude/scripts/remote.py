@@ -3,6 +3,7 @@
 
     remote.py --list
     remote.py HOST 'COMMAND'
+    remote.py --write HOST 'COMMAND'     anything that is not a plain read
     remote.py --root HOST 'COMMAND'      SSM only: as root instead of ubuntu
 
 The route is machine-local, one host per line in ~/.claude/local/remote-hosts:
@@ -10,13 +11,15 @@ The route is machine-local, one host per line in ~/.claude/local/remote-hosts:
     live-box  ssh  live-box  ip=10.0.0.5
     live-box  ssm  i-0123456789abcdef0  region=ap-east-1 profile=admin ip=10.0.0.5
 
-This only carries the command. `hooks/bash_guard.py` (check `remote`) judges it
-as it judges `ssh HOST 'COMMAND'`: a bounded read of configs and logs passes, and
-anything else asks the user. So the command is one argument, in plain sight:
+Without --write only a read goes out: `hooks/remote_read.py` judges the command as it
+stands here, after any shell, script or program that built it, and the rest is refused
+with exit 3. `hooks/bash_guard.py` (check `remote`) asks the user wherever it sees
+--write or --root. The machine's dev hosts take anything. The command is one argument:
 standard input is never sent, and a host not in the file is refused.
 """
 
 import base64
+import importlib.util
 import json
 import os
 import re
@@ -26,6 +29,7 @@ import sys
 import tempfile
 
 HOSTS = os.environ.get("CLAUDE_REMOTE_HOSTS") or os.path.expanduser("~/.claude/local/remote-hosts")
+DEV_HOSTS = os.path.expanduser("~/.claude/local/ssh-dev-hosts")
 LIMIT_SECS = 120
 
 
@@ -45,6 +49,28 @@ def load_hosts(path):
                 raise ValueError("%s:%d: an ssm target is an instance id" % (path, number))
             hosts[words[0]] = (words[1], words[2], dict(w.split("=", 1) for w in words[3:]))
     return hosts
+
+
+def dev_hosts():
+    """The hosts where anything goes: the machine's file alone, since a script that calls this can set a variable."""
+    try:
+        with open(DEV_HOSTS, encoding="utf-8") as fh:
+            return {line.split("#", 1)[0].strip() for line in fh} - {""}
+    except OSError:
+        return set()
+
+
+def is_read(command):
+    """The guard's own reader, from the hooks beside this script; without it nothing is known to be a read."""
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), os.pardir, "hooks", "remote_read.py")
+    try:
+        spec = importlib.util.spec_from_file_location("remote_read", path)
+        reader = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(reader)
+        return reader.is_read(command) is True
+    except Exception as err:  # noqa: BLE001 - whatever is wrong, nothing is sent
+        print("remote.py: cannot judge the command: %s" % err, file=sys.stderr)
+        return False
 
 
 def ssh_argv(target, command):
@@ -91,9 +117,9 @@ def main(argv):
         for name, (route, target, options) in hosts.items():
             print(name, route, target, *("%s=%s" % kv for kv in options.items()))
         return 0
-    user = "ubuntu"
-    if argv[:1] == ["--root"]:
-        user, argv = "root", argv[1:]
+    user, write = "ubuntu", False
+    while argv[:1] in (["--root"], ["--write"]):
+        user, write, argv = "root" if argv[0] == "--root" else user, write or argv[0] == "--write", argv[1:]
     if len(argv) != 2 or argv[0].startswith("-") or not argv[1].strip():
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2
@@ -101,6 +127,10 @@ def main(argv):
         print("remote.py: %s is not in %s" % (argv[0], HOSTS), file=sys.stderr)
         return 2
     route, target, options = hosts[argv[0]]
+    if not write and argv[0] not in dev_hosts() and not is_read(argv[1]):
+        print("remote.py: not sent to %s: this is not a plain read. Send a simpler read, or, with the user's permission for"
+              " this one action, `remote.py --write %s '...'`." % (argv[0], argv[0]), file=sys.stderr)
+        return 3
     if route == "ssm":
         return run_ssm(target, options, argv[1], user)
     if user == "root":

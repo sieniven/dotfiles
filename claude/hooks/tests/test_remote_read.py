@@ -10,7 +10,7 @@ import remote_read  # noqa: E402
 READS = [
     "tail -n 100 /var/log/app.log | grep -i error", "date -u; systemctl show app -p ActiveState,MainPID --no-pager; ls -la ~/x",
     "systemctl list-units --type=service --state=running --no-pager | grep -iE 'a|b'", "systemctl is-active app",
-    "curl -s -m 5 http://127.0.0.1:9464/metrics | grep -v \"^#\" | head", "curl -fsS 'localhost:80/api/x?from=1&to=2'",
+    "curl -s -m 5 http://127.0.0.1:9464/metrics | grep -v \"^#\" | head", "curl -fsS 'localhost:80/api/nodes/mandate/long?from=1&to=2'",
     "curl -s \"http://10.0.0.5:9090/api/v1/query\" --data-urlencode \"query=$q\"", "curl -s http://10.0.0.5:9464/metrics",
     "sudo -n journalctl -u x --since '2026-01-01 00:00' --no-pager 2>&1 | wc -l",
     "for d in 1 2; do echo \"$d\"; journalctl -u x --since \"2026-01-$d\" | tail -n 2; done", "if [ -f x ]; then cat x; fi",

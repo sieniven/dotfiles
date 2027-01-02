@@ -331,7 +331,8 @@ def _awk(args):
     return not re.search(r"[\"/#]|print[^;}]*>", program)
 
 
-_LOOPBACK = r"(?:https?://)?(?:127\.0\.0\.1|localhost)(?::\d+)?(?:/.*)?"
+# A GET can still be a command to the process behind it: only the paths that report.
+_LOOPBACK = r"(?:https?://)?(?:127\.0\.0\.1|localhost)(?::\d+)?(?:/(?:metrics|healthz?|readyz?|livez?|status|version|api/nodes(?:/[\w/-]*)?|api/v1/(?:query|query_range|series|labels|targets|rules|alerts))?/?(?:\?.*)?)?"
 _PRIVATE = r"(?:https?://)?(?:127\.0\.0\.1|localhost|10(?:\.\d+){3}|192\.168(?:\.\d+){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d+){2})(?::\d+)?"
 # Prometheus takes its queries by GET and by POST.
 _PROMETHEUS = _PRIVATE + r"/api/v1/(?:query|query_range|series|labels|label/[\w.]+/values|targets|rules|alerts|metadata)(?:\?.*)?"

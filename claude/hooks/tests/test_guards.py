@@ -5,6 +5,7 @@ Run: python3 -m unittest discover -s claude/hooks/tests -v
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -364,7 +365,7 @@ class BashGuardTest(unittest.TestCase):
         hooks = os.path.join(checkout, "claude", "hooks")
         for cmd in [
             "python3 - <<'EOF'\nopen('%s/x.py', 'w')\nEOF" % hooks,
-            "echo 'rm ~/.claude/hooks/bash_guard.py' | bash", "python3 /tmp/rewrite.py", "D=~/.claude/hooks; rm $D/bash_guard.py",
+            "python3 /tmp/rewrite.py", "D=~/.claude/hooks; rm $D/bash_guard.py",
             "find ~/.claude/hooks -name '*.py' -delete", "python3 -m json.tool /tmp/evil.json ~/.claude/settings.json",
             "uniq /tmp/x ~/.claude/hooks/bash_guard.py", "cd %s && git checkout other-branch" % checkout, "cd %s && git pull" % checkout,
         ]:
@@ -455,6 +456,11 @@ class RemoteGuardTest(unittest.TestCase):
         e.update(env or {})
         return run_hook("bash_guard.py", {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": self.home}, e)[0]
 
+    @staticmethod
+    def stopped(cmd):
+        """remote.py refuses what is not a read unless --write or --root asks for it, so the guard does too; a secret still asks."""
+        return "deny" if re.search(r"(remote\.py|\$R) prod", cmd) and not re.search(r"\.env|R=\./other", cmd) else "ask"
+
     def test_reads_of_configs_and_logs_pass(self):
         for cmd in ["ssh prod 'tail -n 100 /var/log/app.log | grep -i error'",
                     "ssh -o BatchMode=yes -o ConnectTimeout=10 ubuntu@10.0.0.5 cat /etc/app/config.yaml",
@@ -502,7 +508,7 @@ class RemoteGuardTest(unittest.TestCase):
                     "find . -exec scp {} prod:/srv ;", "ssm_read.sh i-0abc root < x.sh",
                     "~/.claude/scripts/remote.py prod 'touch x'", "python3 ~/.claude/scripts/remote.py prod 'ls; reboot'",
                     "remote.py --root prod 'cat /var/log/x'", "remote.py prod 'cat app/.env'"]:
-            self.assertEqual(self.decide(cmd, env=e), "ask", cmd)
+            self.assertEqual(self.decide(cmd, env=e), self.stopped(cmd), cmd)
         for cmd in ["ssh prod 'cat /etc/hostname'", "~/.claude/scripts/remote.py prod 'tail -n 50 app.log'", "remote.py --list",
                     "remote.py devbox 'touch x'", "grep prod ~/.ssh/config", "git commit -m 'fix prod'", "bash x.sh prod-old",
                     "bash x.sh 10.0.0.50", "bash -c \"ssh prod 'ls'\"", "cat > notes.md <<'E'\nprod is live\nE"]:
@@ -537,12 +543,51 @@ class RemoteGuardTest(unittest.TestCase):
     def test_a_script_is_judged_in_the_log_only(self):
         path = os.path.join(self.home, "x.sh")
         with open(path, "w") as fh:
-            fh.write("#!/bin/bash\n# it's a note\nssh prod 'rm x'\n")
+            fh.write("#!/bin/bash\n# it's a note\npkill -f app\n")
         os.chmod(path, 0o755)
         for cmd in ["bash " + path, path]:
             self.assertIsNone(self.decide(cmd), cmd)
             self.assertEqual(self.decide(cmd, env={"CLAUDE_HOOKS_ENFORCE": "bash-guard:script"}), "ask", cmd)
         self.assertIsNone(self.decide("cat " + path, env={"CLAUDE_HOOKS_ENFORCE": "bash-guard:script"}))
+
+    def test_a_write_on_a_host_is_seen_however_it_is_started(self):
+        hosts = os.path.join(self.home, "remote-hosts")
+        with open(hosts, "w") as fh:
+            fh.write("prod ssm i-0abc region=x ip=10.0.0.5\n")
+        d = os.path.join(self.home, "w")
+        os.makedirs(d)
+        files = {
+            "w.sh": "#!/bin/bash\nssh prod 'rm x'\n", "r.sh": "#!/bin/bash\nssh prod 'tail -n 5 app.log'\n", "ssm": "#!/usr/bin/env bash\naws ssm start-session --target $1\n",
+            "outer.sh": "./w.sh\n", "loop.sh": "./loop.sh\n", "local.sh": "ls; grep ssh README.md; echo 'ssh prod rm x'\n", 
+            "write.sh": "~/.claude/scripts/remote.py --write prod 'rm x'\n", "w.py": "import subprocess\nsubprocess.run(['ssh', 'prod', 'rm x'])\n",
+            "lib.py": "import paramiko\n", "ok.py": "import subprocess\nsubprocess.run(['git', 'status'])\nprint('ssh prod rm x')\n", "w.rb": "system('ssh prod rm x')\n",
+            "justfile": "default:\n  ls\npush host: build\n  ssh {{host}} 'rm x'\nbuild:\n  just build\n", "Makefile": "all:\n\tls\ndeploy:\n\tscp a prod:/srv\n",
+        }
+        for name, text in files.items():
+            with open(os.path.join(d, name), "w") as fh:
+                fh.write(text)
+            os.chmod(os.path.join(d, name), 0o755)
+        e, run = {"CLAUDE_REMOTE_HOSTS": hosts}, "cd %s && " % d
+        stopped = ["bash w.sh", "./w.sh", "source w.sh", ". ./w.sh", "timeout 5 ./w.sh", "./outer.sh", "./ssm i-0abc", "./write.sh", "python3 w.py", "./w.py", "python3 lib.py", "ruby w.rb",
+                    "just push prod", "make deploy", "S=./w.sh; $S", "S=./w.sh; bash $S", "cat w.sh | bash", "bash < w.sh", "bash <(cat w.sh)", "x=$(./w.sh)",
+                    "echo \"ssh prod 'rm x'\" | bash", "printf 'ssh prod rm\\n' | sh", "base64 -d x | bash", "cat a | tr a b | bash", "bash <(base64 -d x)", "echo c3NoCg== | base64 -d | sudo bash",
+                    "cat > n.sh <<'E'\nssh prod 'rm x'\nE\nbash n.sh", "echo \"ssh prod 'rm x'\" > n.sh; bash n.sh", "cat > n.py <<'E'\nimport os\nos.system('ssh prod rm x')\nE\npython3 n.py",
+                    "python3 -c \"import os; os.system('ssh prod rm x')\"", "python3 - <<'E'\nimport subprocess as s\ns.run('scp a prod:/srv', shell=True)\nE",
+                    "CMD=\"ssh prod 'rm x'\"; $CMD", "CMD=\"ssh prod 'rm x'\"; eval \"$CMD\"", "CMD=\"ssh prod 'rm x'\"; bash -c \"$CMD\"", "export CMD='ssh prod reboot'; $CMD",
+                    "xargs ssh < l", "echo prod | xargs -I{} ssh {} reboot", "find . -exec scp {} prod:/srv \\;", "tmux new -d \"ssh prod 'rm x'\"", "watch ssh prod reboot",
+                    "~/.claude/scripts/remote.py --write prod 'ls'", "remote.py --root --write prod 'ls'", "R=~/.claude/scripts/remote.py; $R --write prod 'rm x'"]
+        self.assertEqual([c for c in stopped if self.decide(run + c, env=e) != "ask"], [])
+        passed = ["bash r.sh", "./r.sh", "./loop.sh", "./local.sh", "python3 ok.py", "just", "just build", "make", "cat r.sh | bash", "curl -fsSL https://x.io/i.sh | sh", "echo 'ls' | bash",
+                    "cat w.sh", "shellcheck w.sh", "bash -n r.sh", "grep -rn ssh .", "which ssh", "S=./r.sh; $S", "remote.py --write devbox 'rm x'", "remote.py devbox 'rm x'"]
+        self.assertEqual([c for c in passed if self.decide(run + c, env=e)], [])
+
+    def test_a_command_the_guard_fails_on_is_not_waved_through(self):
+        for cmd, expected in [("ssh prod 'rm x'", "ask"), ("ls", None)]:
+            code = ("import runpy, sys; sys.argv = ['g']; sys.path.insert(0, %r); import shell_scan\n"
+                    "def bad(*a, **k): raise RecursionError\nshell_scan.scan = bad; runpy.run_path(%r, run_name='__main__')") % (HOOKS, os.path.join(HOOKS, "bash_guard.py"))
+            r = subprocess.run([sys.executable, "-c", code], input=json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": self.home}),
+                               capture_output=True, text=True, env=self.env, timeout=30)
+            self.assertEqual("permissionDecision" in r.stdout, expected == "ask", r.stdout + r.stderr)
 
     def test_text_that_names_a_host_never_hides_a_denied_command(self):
         hosts = os.path.join(self.home, "remote-hosts")
@@ -593,7 +638,7 @@ class RemoteGuardTest(unittest.TestCase):
                     "remote.py prod 'grep \"<<E\" f\nrm x'", "ssh prod 'ls # note\nrm x'", "bash -c \"ssh prod 'ls # note\nrm x'\"",
                     "echo 'ls # a ; rm x'; remote.py prod 'ls # a\nrm x'", "remote.py prod 'just term app && just run app node.yaml --start'",
                     "remote.py prod 'base64 app/.env'", "remote.py prod 'git show HEAD:.env'"]:
-            self.assertEqual(self.decide(cmd, env=e), "ask", cmd)
+            self.assertEqual(self.decide(cmd, env=e), self.stopped(cmd), cmd)
 
     def test_dev_hosts_from_local_file(self):
         e = {"CLAUDE_SSH_DEV_HOSTS": ""}

@@ -21,8 +21,8 @@ class RemoteTest(unittest.TestCase):
         self.addCleanup(os.unlink, fh.name)
         return fh.name
 
-    def call(self, *argv, text="a ssh a-alias ip=10.0.0.1  # live\nb ssm i-0abc region=r profile=p\n"):
-        with mock.patch.object(remote, "HOSTS", self.hosts(text)), mock.patch.object(remote.subprocess, "run") as run, \
+    def call(self, *argv, text="a ssh a-alias ip=10.0.0.1  # live\nb ssm i-0abc region=r profile=p\n", dev=""):
+        with mock.patch.object(remote, "HOSTS", self.hosts(text)), mock.patch.object(remote, "DEV_HOSTS", self.hosts(dev)), mock.patch.object(remote.subprocess, "run") as run, \
                 mock.patch("sys.stderr"), mock.patch("sys.stdout"):
             run.return_value = mock.Mock(returncode=0, stdout=b"x\r\n")
             return remote.main(list(argv)), run
@@ -47,6 +47,31 @@ class RemoteTest(unittest.TestCase):
             code, run = self.call(*argv)
             self.assertEqual(code, 2, argv)
             run.assert_not_called()
+
+    def test_a_write_goes_out_only_when_asked_for(self):
+        writes = ["rm x", "touch x", "systemctl restart app", "cat x > y", "ls; reboot", "cat x\nrm x", "$(rm x)", "sudo tee x", "curl -X POST 127.0.0.1:9000/stop",
+                  "curl 127.0.0.1:9000/control/stop", "just term app", "python3 -c 'x'", "bash x.sh", "cat \"$F\" | sh"]
+        for command in writes:
+            for host in ("a", "b"):
+                code, run = self.call(host, command)
+                self.assertEqual(code, 3, command)
+                run.assert_not_called()
+                for flags in [["--write"]] + ([["--root", "--write"]] if host == "b" else []):
+                    code, run = self.call(*flags, host, command)
+                    self.assertEqual(code, 0, command)
+                    run.assert_called_once()
+        self.assertEqual(self.call("--root", "b", "rm x")[0], 3, "root is not a word for a write")
+        self.assertEqual(self.call("a", "rm x", dev="a  # mine\n")[0], 0)
+        with mock.patch.dict(os.environ, {"CLAUDE_SSH_DEV_HOSTS": "a"}):
+            self.assertEqual(self.call("a", "rm x")[0], 3)
+        for command in ["tail -n 5 x", "journalctl -u app --no-pager | grep -c x", "curl -s 127.0.0.1:9464/metrics"]:
+            self.assertEqual(self.call("a", command)[0], 0, command)
+
+    def test_without_the_reader_nothing_is_a_read(self):
+        with mock.patch.object(remote.importlib.util, "spec_from_file_location", side_effect=OSError("gone")):
+            code, run = self.call("a", "ls")
+        self.assertEqual(code, 3)
+        run.assert_not_called()
 
     def test_bad_host_file_is_refused(self):
         for text in ["a ftp x\n", "a ssm mybox\n", "a ssh\n", "a ssh -oProxyCommand=x\n", "a ssh x y\n"]:

@@ -38,9 +38,12 @@ Checks (ids for CODEX_HOOKS_DISABLE, prefixed `bash-guard:`):
                      `aws` describe/get/list calls alone, are not the host.
                      A substitution inside double quotes or a here-document, and what a
                      here-document or here-string feeds to a shell, are commands like any other.
-                     Not seen: a script file that names the host inside (see `script`), and
-                     text piped to a shell (`echo '...' | bash`)
-  script       ask   what the checks above would stop inside a shell script the command runs
+                     A script, inline Python, a just or make recipe and text piped to a shell are
+                     read, and what they send to a host is judged the same way. remote.py
+                     refuses a write without --write itself, whatever calls it, and --write asks.
+                     Not seen: a program that builds the command out of pieces, a compiled one,
+                     and a module a script imports, where they use ssh or `aws ssm` directly
+  script       ask   the other checks here, for what a script the command runs would do
   amend        ask   `git commit --amend`: a new commit is the default
   secret-read  deny  `cat`/`grep`/... of a `.env`, private key or keypair file
   broadcast    ask   `cast send`, `forge script|create --broadcast`, `solana program deploy`,
@@ -52,6 +55,8 @@ Checks (ids for CODEX_HOOKS_DISABLE, prefixed `bash-guard:`):
 """
 
 import fnmatch
+import contextlib
+import signal
 import os
 import re
 import shlex
@@ -61,6 +66,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import agent_policy  # noqa: E402
 import remote_read  # noqa: E402
+import script_scan  # noqa: E402
 import shell_scan  # noqa: E402
 from _common import decide, enabled, is_secret_read, pre_tool_decision, run  # noqa: E402
 
@@ -98,18 +104,18 @@ class Findings:
         would-ask and takes no part in the decision.
         """
         acting = [
-            (level, msg) for level, check, msg in self.items
+            (level, msg, check) for level, check, msg in self.items
             if decide("%s:%s" % (HOOK, check), "deny" if level == DENY else "ask", msg, payload)
         ]
         if not acting:
             return
-        level = max(l for l, _ in acting)
+        level = max(l for l, _, _ in acting)
         msgs = []
-        for _, m in acting:
+        for _, m, _ in acting:
             if m not in msgs:
                 msgs.append(m)
         reason = "[bash-guard] " + " | ".join(msgs)
-        if level == DENY:
+        if any(l == DENY and check != "remote" for l, _, check in acting):
             reason += (
                 " This is a hard rule from the global AGENTS.md, not an obstacle: do not route"
                 " around it (bash -c, scripts, aliases). If the user wants it anyway, ask them"
@@ -224,6 +230,8 @@ class Ctx:
         self.depth = 0
         self.command = ""  # the whole command the hook was given
         self.in_script = False  # the text comes from a script file
+        self.level = 0  # how many scripts deep this text is
+        self.scripts = set()  # script files already read, by this command and the scripts it runs
         self.operators = False  # an operator escaped or quoted as its own word follows an `ssh`
         self.unread = False  # the command has quotes this parser does not decode
         self.words = {}  # a word as parsed -> as written; None when two differ only in what parsing loses
@@ -642,12 +650,27 @@ def remote_reads_secret(cmd):
 
 
 def check_remote_script(argv, ctx, findings):
-    """scripts/remote.py HOST 'COMMAND', judged as `ssh HOST 'COMMAND'` is; --root always asks."""
-    args = argv[1:]
-    if args[:1] == ["--root"]:
-        findings.add(ASK, "remote", REMOTE_MSG % (" ".join(args)[:120], (args + ["", ""])[1], "as root"))
-    elif len(args) >= 2 and not args[0].startswith("-"):
-        check_ssh(["remote.py"] + args, ctx, findings, remote_dev_hosts())
+    """scripts/remote.py HOST 'COMMAND', judged as `ssh HOST 'COMMAND'` is. --root and --write always ask; without
+    --write the script itself refuses what is not a read, so here that is a refusal too and not a question."""
+    args, flags = argv[1:], set()
+    while args and args[0] in ("--root", "--write"):
+        flags.add(args.pop(0))
+    dev = remote_dev_hosts()
+    if len(args) < 2 or args[0].startswith("-"):
+        return
+    if flags and not remote_exempt(args[0], dev):
+        findings.add(ASK, "remote", REMOTE_MSG % (" ".join(args[1:])[:160], args[0], "as root" if "--root" in flags else "a write"))
+        return
+    judged = Findings()
+    check_ssh(["remote.py"] + args, ctx, judged, dev)
+    for level, check, msg in judged.items:
+        if level == ASK and check == "remote" and "secrets file" not in msg:
+            if not ctx.in_script:
+                findings.add(DENY, "remote", "Not a read this guard can follow in full, and remote.py will refuse it: `%s` on `%s`. Send a plainer"
+                             " read, or, for a change the user wants, `remote.py --write %s '...'`, which asks them (a subagent reports it instead)."
+                             % (" ".join(args[1:])[:120], args[0], args[0]))
+        else:
+            findings.add(level, check, msg)
 
 
 def remote_host(dest):
@@ -964,27 +987,173 @@ def runs_stdin(argv):
     return any(short_cluster(a) and "s" in a for a in args) or all(a.startswith("-") for a in args)
 
 
-def check_script(head, argv, ctx, findings):
-    """Log what a local shell script would be stopped for, had its text been the command. Log only: most scripts
-    that reach a host read there through a wrapper this guard cannot judge."""
-    if ctx.in_script or not enabled(HOOK + ":script"):
-        return
-    name = next((a for a in argv[1:] if not a.startswith("-")), "") if head in SHELLS and not runs_stdin(argv) else argv[0]
-    path = resolve(ctx.cwd, name)
-    if "/" not in name and head not in SHELLS or not os.path.isfile(path):
-        return
+def expand(word, ctx):
+    """`word` with the variables this command has set."""
+    return re.sub(r"\$(?:\{(\w+)\}|(\w+))", lambda m: ctx.vars.get(m.group(1) or m.group(2)) or m.group(0), word)
+
+
+def written(words, ctx):
+    return " ".join(ctx.words.get(w) or w for w in words)
+
+
+def read_script(path):
+    """The text of a script, or None for what is not one."""
     try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            text = fh.read(65536)
+        with open(path, "rb") as fh:
+            data = fh.read(262144)
     except OSError:
+        return None
+    return None if b"\0" in data[:4096] else data.decode("utf-8", "replace")
+
+
+def literal_texts(text, ctx):
+    """What the command itself writes down and could run later: here-documents, and the words of echo and printf."""
+    out = list(shell_scan.scan(text).stdin)
+    for raw in split_simple_commands(text):
+        argv, _ = unwrap(raw, Findings())
+        if argv and argv[0] in ("echo", "printf"):
+            out.append(written([a for a in argv[1:] if not re.fullmatch("-[neE]+", a)], ctx).replace("\\n", "\n"))
+    return out
+
+
+def check_script(head, argv, text, ctx, findings):
+    """Judge the program a command runs: a shell script, Python code or file, a just or make recipe. A command on a host
+    that is not a read asks, and a merge or a push to a protected branch is denied, as if typed; the rest is logged."""
+    args, python = argv[1:], head.startswith("python")
+    operands = [a for a in args if not a.startswith("-")]
+    if head in SHELLS:
+        if runs_stdin(argv) or any(short_cluster(a) and "c" in a for a in args):
+            return
+        name = next(iter(operands), "")
+    elif head in ("source", "."):
+        name = next(iter(operands), "")
+    elif python and "-c" in args[:-1]:
+        code = args[args.index("-c") + 1]
+        return judge_program("python3 -c", ctx.words.get(code) or code, "python", ctx, findings)
+    elif python and "-m" not in args and next((a for a in args if a == "-" or not a.startswith("-")), "-") == "-":
+        for body in shell_scan.scan(text).stdin:
+            judge_program("python3 -", body, "python", ctx, findings)
         return
-    if head not in SHELLS and not re.match(r"#!.*\b(ba|z|da|k)?sh\b", text):
+    elif INTERPRETERS.match(head):
+        if "-m" in args or "-e" in args or not operands:
+            return
+        name = operands[0]
+    elif head in ("just", "make"):
+        where = next((args[i + 1] for i, a in enumerate(args[:-1]) if a in ("-C", "-d", "--directory", "--working-directory")), ".")
+        given = next((args[i + 1] for i, a in enumerate(args[:-1]) if a in ("-f", "--file", "--justfile")), "")
+        folder = resolve(ctx.cwd, expand(where, ctx))
+        for name in [given] if given else ["justfile", "Justfile", ".justfile"] if head == "just" else ["GNUmakefile", "makefile", "Makefile"]:
+            body = read_script(os.path.join(folder, name))
+            key = "%s %s" % (os.path.join(folder, name), " ".join(operands))
+            if body is not None and key in ctx.scripts:
+                return
+            if body is not None:
+                ctx.scripts.add(key)
+                return judge_program("%s %s" % (head, " ".join(operands[:1])), script_scan.recipe(body, operands), "shell", ctx, findings)
+        return
+    elif "/" in argv[0]:
+        name = argv[0]
+    else:
+        return
+    name = expand(name, ctx)
+    path = resolve(ctx.cwd, name)
+    if not name or os.path.basename(name) == "remote.py":
+        return
+    body = read_script(path) if os.path.isfile(path) else None
+    first = (body or "").split("\n", 1)[0]
+    kind = "python" if python or name.endswith(".py") or "python" in first else "shell" if head in SHELLS or head in ("source", ".") \
+        or name.endswith(".sh") or re.match(r"#!.*\b(ba|z|da|k)?sh\b", first) else "other"
+    if kind == "other" and not first.startswith("#!") and not INTERPRETERS.match(head) and body is not None:
+        return  # a path that stands where a command could, and is no program
+    if body is not None and path not in ctx.scripts:
+        ctx.scripts.add(path)
+        judge_program(name, body, kind, ctx, findings)
+    # A script this same command writes is not on disk yet, or not in this form.
+    named = ctx.command.count(os.path.basename(name)) > 1
+    if body is None or named:
+        found = Findings()
+        for body in literal_texts(text, ctx):
+            judge_program(name, body, kind, ctx, found)
+        # Text that may belong to another file is held to the one rule about hosts.
+        findings.items += [item for item in found.items if named or item[1] == "remote"]
+
+
+def judge_program(name, text, kind, ctx, findings):
+    if ctx.level > 8 or len(ctx.scripts) > 60:
+        findings.add(ASK, "remote", "`%s` is one script too many for this guard to follow: what it runs was not read." % name)
         return
     inside, script = Findings(), Ctx(ctx.cwd, ctx.agent)
-    script.in_script = True
-    analyze(text, script, inside)
-    for _, check, msg in inside.items:
-        findings.add(ASK, "script", "`%s` holds a command the %s check stops: %s" % (name, check, msg[:160]))
+    script.level = ctx.level + 1
+    script.in_script, script.scripts, script.vars = True, ctx.scripts, dict(ctx.vars)
+    if kind == "shell":
+        analyze(text, script, inside)
+    elif kind == "python":
+        for command in script_scan.python_commands(text):
+            analyze(command, script, inside, 1, False, command)
+    elif script_scan.STARTS_PROGRAMS.search(text) and re.search(r"\b(ssh|scp|rsync)\b|start-session|send-command", text):
+        inside.add(ASK, "remote", "it starts programs and names a route to a host")
+    for level, check, msg in inside.items:
+        if check == "remote":
+            findings.add(ASK, "remote", "`%s` runs this, and it is not a plain read: %s" % (name, msg))
+        elif level == DENY and check in ("merge", "push-protected", "force-push"):
+            findings.add(DENY, check, "`%s` runs this: %s" % (name, msg))
+        else:
+            findings.add(ASK, "script", "`%s` holds a command the %s check stops: %s" % (name, check, msg[:160]))
+
+
+# Commands that take the name of a route as text, and run nothing.
+NAMES_ONLY = {"which", "type", "man", "apt", "apt-get", "dpkg", "brew", "pip", "pip3", "uv", "pgrep", "pkill", "killall", "ps", "systemctl",
+              "service", "whereis", "hash", "tldr", "export", "local", "declare", "readonly", "typeset", "alias", "unset", "set", "cargo", "true", "false", ":"}
+
+
+def check_launched(head, argv, ctx, findings, depth):
+    """A route to a host started by another command: `xargs ssh`, `find -exec scp`, `tmux new 'ssh ...'`."""
+    args = argv[1:]
+    if head == "find":
+        args = next((args[i + 1:] for i, a in enumerate(args) if re.match("-(exec|ok)", a)), [])
+    elif head in HOST_TEXT_HEADS or head in HOST_JUDGED_HEADS or head in SHELLS or head in NAMES_ONLY or head == "aws" \
+            or LOCAL_HEADS.fullmatch(head) or INTERPRETERS.match(head):
+        return
+    for i, a in enumerate(args):
+        base = os.path.basename(a)
+        if base == "remote.py" and args[i + 1:]:
+            return check_remote_script(args[i:], ctx, findings)
+        if base in script_scan.ROUTES and head in ("xargs", "parallel"):
+            findings.add(ASK, "remote", "`%s` gives `%s` words this guard cannot see." % (head, " ".join(args[i:])[:120]))
+        if (base in script_scan.ROUTES or base == "aws") and args[i + 1:]:
+            return check_remote(base, args[i:], ctx, findings)
+        text = ctx.words.get(a) or a
+        if re.search(r"\s", a) and script_scan.ROUTE_TEXT.search(text):
+            analyze(text, ctx, findings, depth + 1, False, text)
+
+
+def check_piped_shell(text, ctx, findings, depth):
+    """`... | bash` and `bash <(...)`: judge the text where the command shows it, else ask."""
+    tokens = tokenize(text)
+    parts = script_scan.pipelines(tokens)
+    for i, (raw, before) in enumerate(parts):
+        argv, _ = unwrap(raw, Findings())
+        head = os.path.basename(argv[0]) if argv else ""
+        if head in SHELLS and runs_stdin(argv):
+            for name in script_scan.inputs(tokens):
+                check_script("bash", ["bash", name], text, ctx, findings)
+        if head in SHELLS and runs_stdin(argv) and before in ("|", "|&") and i:
+            source, alone = parts[i - 1][0], parts[i - 1][1] not in ("|", "|&")
+        elif head in SHELLS | {"source", "."} and i + 1 < len(parts) and parts[i + 1][1].startswith("<("):
+            source, alone = parts[i + 1][0], not (i + 2 < len(parts) and parts[i + 2][1] in ("|", "|&"))
+        else:
+            continue
+        source, _ = unwrap(source, Findings())
+        what = os.path.basename(source[0]) if source else ""
+        files = [a for a in source[1:] if not a.startswith("-")]
+        if alone and what in ("echo", "printf"):
+            shown = written([a for a in source[1:] if not re.fullmatch("-[neE]+", a)], ctx).replace("\\n", "\n")
+            analyze(shown, ctx, findings, depth + 1, False, shown)
+        elif alone and what == "cat":
+            for name in files:
+                check_script("bash", ["bash", name], text, ctx, findings)
+        elif what not in ("curl", "wget"):  # a public installer knows none of our hosts
+            findings.add(ASK, "remote", "`%s | %s` runs text this guard cannot see, which may reach a host." % (" ".join(source)[:100], head))
 
 
 def analyze(command, ctx, findings, depth=0, remote_only=False, text=None, inner=True):
@@ -1011,21 +1180,27 @@ def analyze(command, ctx, findings, depth=0, remote_only=False, text=None, inner
             words = argv[1:] if INTERPRETERS.match(head) and len(argv) > 1 else argv
             if os.path.basename(words[0]) == "remote.py" or names_remote_py(words[0], ctx):
                 check_remote_script(words, ctx, findings)
-            else:
+            elif not ctx.in_script:
                 check_named_host(raw, head, argv, ctx, findings)
         if not remote_only:
             check_secret_read(head, argv, ctx, findings)
             check_broadcast(head, argv, assigns, ctx, findings)
         fed = fed or head in SHELLS and runs_stdin(argv)
         if not remote_only:
-            check_script(head, argv, ctx, findings)
+            check_script(head, argv, text, ctx, findings)
+            check_launched(head, argv, ctx, findings, depth)
+            if head in ("export", "local", "declare", "readonly", "typeset"):
+                note_vars(dict(a.split("=", 1) for a in argv[1:] if ENV_ASSIGN.match(a)), ctx)
+            elif re.fullmatch(r"\$\{?\w+\}?", argv[0]) and not names_remote_py(argv[0], ctx) and expand(argv[0], ctx) != argv[0]:
+                shown = expand(argv[0], ctx) + " " + " ".join(shlex.quote(ctx.words.get(a) or a) for a in argv[1:])
+                analyze(shown, ctx, findings, depth + 1, False, shown)
         if head in SHELLS:
             for j, a in enumerate(argv[1:-1], start=1):
                 if a == "-c" or (short_cluster(a) and "c" in a):
-                    analyze(argv[j + 1], ctx, findings, depth + 1, remote_only)
+                    analyze(expand(argv[j + 1], ctx) if re.fullmatch(r"\$\{?\w+\}?", argv[j + 1]) else argv[j + 1], ctx, findings, depth + 1, remote_only)
                     break
         elif head == "eval":
-            analyze(" ".join(argv[1:]), ctx, findings, depth + 1, remote_only)
+            analyze(" ".join(expand(a, ctx) if re.fullmatch(r"\$\{?\w+\}?", a) else a for a in argv[1:]), ctx, findings, depth + 1, remote_only)
         elif head in ("ssh", "scp", "rsync", "sftp", "mosh", "ssh-copy-id", "aws"):
             check_remote(head, argv, ctx, findings)
         elif remote_only:
@@ -1046,6 +1221,8 @@ def analyze(command, ctx, findings, depth=0, remote_only=False, text=None, inner
             check_rm(argv, ctx, findings)
         elif head == "docker":
             check_docker(argv, findings)
+    if not remote_only:
+        check_piped_shell(text, ctx, findings, depth)
     for texts, whole in (scanned.stdin if fed else (), True), (scanned.inner if inner else (), False):
         # Each text once, and past the first fifty as one: a hook that runs out of time decides nothing.
         texts = list(dict.fromkeys(texts))
@@ -1053,6 +1230,23 @@ def analyze(command, ctx, findings, depth=0, remote_only=False, text=None, inner
             ctx.cwd = cwd  # a subshell: a `cd` in it ends with it
             # scan() has already found what is hidden inside an inner command; a script on standard input is new text.
             analyze(hidden, ctx, findings, depth + 1, remote_only, hidden, whole)
+
+
+@contextlib.contextmanager
+def time_limit(seconds):
+    """Stop before the harness gives up on this hook, which would let the command run unjudged."""
+    def stop(_signum, _frame):
+        raise TimeoutError
+    try:
+        signal.signal(signal.SIGALRM, stop)
+    except (AttributeError, ValueError):  # no such signal here, or not the main thread
+        yield
+        return
+    signal.alarm(seconds)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
 
 
 def main(payload):
@@ -1063,7 +1257,13 @@ def main(payload):
         return
     findings = Findings()
     inp = payload.get("tool_input") or {}
-    analyze(command, Ctx(inp.get("workdir") or inp.get("cwd") or payload.get("cwd"), agent_policy.agent_of(payload)), findings)
+    try:
+        with time_limit(10):
+            analyze(command, Ctx(inp.get("workdir") or inp.get("cwd") or payload.get("cwd"), agent_policy.agent_of(payload)), findings)
+    except Exception as err:  # noqa: BLE001 - a guard that fails lets the command run, so not in silence where a host is named
+        if not re.search(r"\b(ssh|scp|sftp|rsync|mosh|ssm)\b|remote\.py", command):
+            raise
+        findings.add(ASK, "remote", "This guard could not read the command (%s), and it names a route to a host." % type(err).__name__)
     if enabled(HOOK + ":remote"):
         check_heredoc_host(command, findings)
     findings.emit(payload)
