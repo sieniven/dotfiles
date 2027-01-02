@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import remote_read  # noqa: E402
 
 READS = [
+    "d=$(date +%F); tail -n 5 log.$d", "for f in $(ls /srv); do cat $f; done",
     "tail -n 100 /var/log/app.log | grep -i error", "date -u; systemctl show app -p ActiveState,MainPID --no-pager; ls -la ~/x",
     "systemctl list-units --type=service --state=running --no-pager | grep -iE 'a|b'", "systemctl is-active app",
     "curl -s -m 5 http://127.0.0.1:9464/metrics | grep -v \"^#\" | head", "curl -fsS 'localhost:80/api/nodes/mandate/long?from=1&to=2'",
@@ -26,7 +27,7 @@ NOT_READS = {
     "a look with an option that writes or changes": [
         "zstdcat -o f x.zst", "zstdcat --output-dir-flat=d x.zst", "docker restart x", "docker exec x ls", "docker -H h ps", "docker inspect x", "ip link set x down", "ip a add 1/2 dev x", "ip -b f",
         "ip addr flush x", "dmesg -C", "dmesg -c", "dmesg -n 1", "crontab -r", "crontab f", "crontab", "tmux kill-server", "tmux ls \\; kill-server", "top", "python3 x", "python3 -m json.tool a b", "ldd ./x",
-        "curl 127.0.0.1:9009/api/nodes/x/stop", "curl '127.0.0.1:9009/status?cmd=stop'", "set -- a", "netstat -c"],
+        "curl 127.0.0.1:9009/api/nodes/x/stop", "curl '127.0.0.1:9009/status?cmd=stop'", "set -- a", "PS4='$(rm x)'; set -x; ls", "x='a[$(rm x)]'; echo $((x))", "GREP=rm zgrep x f", "for PS4 in a; do ls; done", "netstat -c"],
     "a write": ["cat x > y", "cat x >> y", "cat x >| y", "cat x &> y", "cat x >&y", "cat x <>y", "cat x 2>y", "cat x | tee y", "ls |& tee y"],
     "another command": ["rm x", "ls; reboot", "ls\nrm x", "ls & rm x", "ls || rm x", "xargs rm", "python3 -c 'x'", "systemctl restart x",
                         "systemctl --no-pager stop x", "systemctl -p X restart x", "just term x", "kill 1", "coproc rm x", "command rm x"],

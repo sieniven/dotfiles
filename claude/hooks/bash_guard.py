@@ -38,9 +38,11 @@ Checks (ids for CLAUDE_HOOKS_DISABLE, prefixed `bash-guard:`):
                      `aws` describe/get/list calls alone, are not the host.
                      A substitution inside double quotes or a here-document, and what a
                      here-document or here-string feeds to a shell, are commands like any other.
-                     Any program the command names is read, whatever starts it, and what it
-                     sends to a host is judged the same way. remote.py takes --write and
-                     --root only from a command that shows them, and such a command asks.
+                     A script or recipe the command names is read, and what it sends to a
+                     host is judged the same way. A variable, a list of words or a script
+                     name this guard cannot resolve asks where a host may stand behind it.
+                     remote.py takes --write and --root only from a command that shows
+                     them, and such a command asks.
                      Not seen, where they use ssh or `aws` directly: a program that builds the
                      command out of pieces, a compiled one, a module a script imports, an npm
                      script, a playbook, a command typed into another terminal
@@ -306,6 +308,8 @@ class Ctx:
         self.unread = False  # the command has quotes this parser does not decode
         self.words = {}  # a word as parsed -> as written; None when two differ only in what parsing loses
         self.vars = {}  # NAME=value commands seen so far; None once a name has held two values
+        self.many = {}  # every value each of them has held
+        self.passed = []  # the words the script judged here was given
 
 
 def git_out(repo, *args):
@@ -688,7 +692,8 @@ INTERPRETERS = re.compile(r"^(python|perl|ruby|node|php|osascript|expect)[0-9.]*
 
 
 # Commands that reach a host by its address, which a script may hold.
-NETWORK_HEADS = {"curl", "wget", "http", "https", "xh", "ansible", "ansible-playbook", "rclone", "autossh", "sshpass", "nc", "ncat", "telnet", "pssh", "fab"}
+MANY_HOSTS = {"pssh", "parallel-ssh", "pdsh", "autossh"}
+NETWORK_HEADS = MANY_HOSTS | {"curl", "wget", "http", "https", "xh", "ansible", "ansible-playbook", "rclone", "autossh", "sshpass", "nc", "ncat", "telnet", "pssh", "fab"}
 # Commands that work on local files: for these a folder named after a host is a folder.
 LOCAL_HEADS = re.compile(
     r"(python|node)[0-9.]*|cargo|just|pytest|uv|poetry|yq|vim|vi|nano|ruff|mypy|promtool|docker-compose|tar|cp|mv|mkdir|rmdir|rm|touch|ln|du|df|stat|file|find|sort|uniq|cut|tr|tee|paste|join|comm|cmp|column|nl|tac|less"
@@ -719,8 +724,8 @@ def check_named_host(raw, head, argv, ctx, findings):
         return  # `find . \( -name prod \)`: split at its parentheses, the rest of it stands here as a command
     if head in SHELLS and any(a == "-c" or (short_cluster(a) and "c" in a) for a in argv[1:-1]):
         return  # analyze reads the command string itself
-    if re.search(r"(?:^|[\s;])%s\s*\(\s*\)" % re.escape(head), ctx.command):
-        return  # a function of this command, judged where it is written
+    if re.search(r"(?:^|[\s;])%s\s*\(\s*\)" % re.escape(head), ctx.command) and not re.search(r"(?<![\w./-])(%s)\s" % "|".join(NETWORK_HEADS), ctx.command):
+        return  # a function of this command, judged where it is written: ssh, scp and rsync ask about words they cannot see
     host = names_read_only_host(" ".join(raw), LOCAL_HEADS.fullmatch(head) is not None)
     if host:
         findings.add(ASK, "remote", REMOTE_MSG % (" ".join(raw)[:120], host, ", ".join(sorted(remote_dev_hosts())) or "none set"))
@@ -863,6 +868,13 @@ def remote_operand(arg):
     return None if "/" in head else remote_host(arg)
 
 
+def local_variable(word, ctx):
+    """`$HOME/x`, or `$D` after `D=$(mktemp -d)`: a folder on this machine."""
+    name = re.match(r"\$\{?(\w+)", word)
+    return name is not None and (name.group(1) in ("HOME", "PWD", "OLDPWD", "TMPDIR") or re.search(
+        r"(?<!\w)%s=[\"']?\$\((?:mktemp|pwd|cd|dirname|realpath|readlink|git rev-parse)\b" % name.group(1), ctx.command) is not None)
+
+
 def check_copy(head, argv, ctx, findings, dev):
     one_arg = {"scp": {"-c", "-D", "-F", "-i", "-J", "-l", "-o", "-P", "-S", "-X"},
                "rsync": {"-e", "--rsh", "-f", "--filter", "--exclude", "--include", "--exclude-from",
@@ -872,21 +884,24 @@ def check_copy(head, argv, ctx, findings, dev):
                          "--info", "--debug", "--link-dest", "--copy-dest", "--compare-dest", "--backup-dir", "--suffix", "--max-size",
                          "--min-size", "--max-delete", "--port", "--sockopts", "--modify-window", "--compress-level", "--compress-choice",
                          "--checksum-choice", "--iconv", "--address", "--stop-after", "--log-file-format", "--usermap", "--groupmap"}}.get(head, set())
-    args, ops, i = argv[1:], [], 0
+    args, ops, i = [w for a in argv[1:] for w in spread(a, ctx)], [], 0
     while i < len(args):
         a = args[i]
-        if a in one_arg:
+        if a in one_arg or re.fullmatch(r"-[A-Za-z]{2,}", a) and "-" + a[-1] in one_arg and not any("-" + c in one_arg for c in a[1:-1]):
             i += 2
             continue
         if not a.startswith("-") or a == "-":
-            ops.append(expand(a, ctx))
+            ops.append(a)
         i += 1
+    unseen = [a for a in ops if a.startswith("$") and not local_variable(a, ctx)]
     if len(ops) < 2:
+        if unseen:
+            findings.add(ASK, "remote", "`%s` copies to or from `%s`, which this guard cannot see." % (head, unseen[0]))
         return
     *sources, dest = ops
     dest_host = remote_operand(dest)
-    if dest.startswith("$") and (head == "scp" and not any(remote_operand(x) for x in sources) or re.match(r"\$\{?\d", dest) or re.search("HOST|DEST|REMOTE|TARGET", dest) and not re.search("DIR|PATH|FOLDER", dest)):
-        dest_host = dest
+    if dest in unseen and not any(remote_operand(x) for x in sources):
+        dest_host = dest  # one end of a copy is this machine, so after a remote source it is a folder here
     if dest_host and not remote_exempt(dest_host, dev):
         findings.add(ASK, "remote", REMOTE_MSG % ("%s to %s" % (head, dest), dest_host, ", ".join(sorted(dev)) or "none set"))
     for s in sources:
@@ -931,6 +946,8 @@ def check_aws(argv, findings):
 def check_remote(head, argv, ctx, findings):
     if not enabled(HOOK + ":remote"):
         return
+    if head in MANY_HOSTS and len(argv) > 2:
+        findings.add(ASK, "remote", "`%s` runs commands on other hosts." % " ".join(argv)[:120])
     dev = remote_dev_hosts()
     if head == "ssh":
         check_ssh(argv, ctx, findings, dev)
@@ -1426,8 +1443,37 @@ def note_words(text, ctx):
 
 
 def note_vars(assigns, ctx):
-    for name, value in assigns.items():
-        ctx.vars[name] = value if ctx.vars.get(name, value) == value else None
+    """`vars` holds the value of a name that has one; `many` holds every value a name was given."""
+    for name, value in assigns.items() if isinstance(assigns, dict) else assigns:
+        seen = ctx.many.setdefault(name, [])
+        # `SSH="${SSH:-ssh}"`, `SSH="$SSH -i key"`: the value built on the one before it.
+        value = re.sub(r"\$(?:\{%s(?:\[[@*]\])?(?::?-([^{}]*))?\}|%s\b)" % (name, name), lambda m: (seen[-1] if seen else "") or m.group(1) or "", value)
+        value = "" if value == "$" or value.startswith("$(") else value  # what a command printed: not seen
+        if value not in seen:
+            ctx.many[name] = seen + [value]
+        ctx.vars[name] = value if len(ctx.many[name]) == 1 else None
+
+
+VARIABLE = re.compile(r"\$(?:\{(\w+)(?:\[[@*]\]|:?-([^{}$`]*))?\}|(\w+))")
+
+
+def meanings(word, ctx):
+    """Every text the lone variable `word` may stand for; nothing when one of them cannot be seen."""
+    m = VARIABLE.fullmatch(word)
+    if not m:
+        return []
+    found = ctx.many.get(m.group(1) or m.group(3)) or [m.group(2) or ""]
+    return found if all(found) and len(found) <= 8 else [v for v in found if v] + [""]
+
+
+def judge_variable(word, rest, text, ctx, findings, depth, remote_only=False):
+    """Judge a command held in a variable, whatever it was set to; ask when that is not seen and a host is in play."""
+    for value in meanings(word, ctx) or [""]:
+        if value and value != word:
+            shown = " ".join([value] + [shlex.quote(ctx.words.get(a) or a) for a in rest])
+            analyze(shown, ctx, findings, depth + 1, remote_only, shown)
+        elif script_scan.NAMES_HOST_COMMAND.search(text):
+            findings.add(ASK, "remote", "`%s` is run as a command; this guard cannot see what it holds, and a route to a host is named beside it." % word)
 
 
 def names_remote_py(word, ctx):
@@ -1446,7 +1492,18 @@ def runs_stdin(argv):
 
 def expand(word, ctx):
     """`word` with the variables this command has set."""
-    return re.sub(r"\$(?:\{(\w+)(?:\[[@*]\]|:?-([\w./-]*))?\}|(\w+))", lambda m: ctx.vars.get(m.group(1) or m.group(3)) or m.group(2) or m.group(0), word)
+    return VARIABLE.sub(lambda m: ctx.vars.get(m.group(1) or m.group(3)) or m.group(2) or m.group(0), word)
+
+
+def spread(word, ctx):
+    """The words a lone variable holds, `"${ARGS[@]}"`; else the word itself, expanded."""
+    shown = expand(word, ctx)
+    if shown == word or not VARIABLE.fullmatch(word):
+        return [shown]
+    try:
+        return [expand(w, ctx) for w in shlex.split(shown)]
+    except ValueError:
+        return shown.split()
 
 
 def written(words, ctx):
@@ -1559,6 +1616,11 @@ def check_recipe(head, args, text, ctx, findings):
         bodies[0] += "\n" + (read_script(resolve(os.path.dirname(path), name)) or "")
     if not path or any(re.search(r"(?<![\w.-])%s\b" % re.escape(k), ctx.command) for k in kinds):
         bodies += list(shell_scan.scan(text).stdin)  # one this command writes
+    names = [part for name in names for word in spread(name, ctx) for part in word.split("::")]
+    for module in re.findall(r"^mod\??\s+(\w+)\s*$", bodies[0], re.M)[:20] if bodies and head == "just" else []:
+        if not any(n.split("::")[0] == module or "$" in n for n in names):
+            continue
+        bodies += [read_script(p) or "" for p in (os.path.join(os.path.dirname(path), f) for f in (module + ".just", module + "/mod.just", module + "/justfile", module + "/.justfile")) if os.path.isfile(p)]
     key = "%s %s" % (path, " ".join(names))
     if key in ctx.scripts:
         return
@@ -1569,6 +1631,13 @@ def check_recipe(head, args, text, ctx, findings):
 
 def judge_file(name, kind, text, ctx, findings, runs=True):
     """Judge the file `name` if it is a program; `runs` when the command surely runs it, not only names it."""
+    if runs and re.search(r"[\s*?\[]", name) and ";" not in name and not os.path.isfile(resolve(ctx.cwd, name)):
+        # `for s in a.sh b.sh; do bash "$s"`, `bash ./w*.sh`: each of them.
+        each = [f for w in name.split() for f in (sorted(glob.glob(resolve(ctx.cwd, w)))[:40] if re.search(r"[*?\[]", w) else [w])]
+        for one in each[:40]:
+            if not re.search(r"[\s*?\[]", one):
+                judge_file(one, kind, text, ctx, findings, runs)
+        return
     base = os.path.basename(name)
     if not base or base == "remote.py" or len(name) > 500 or not (runs or "/" in name or "." in name):
         return
@@ -1577,8 +1646,8 @@ def judge_file(name, kind, text, ctx, findings, runs=True):
         # `"$HERE/w.sh"`, or a folder this guard lost track of: the same name beside the script, or where the command began.
         path = next((p for p in (os.path.join(d, base) for d in (ctx.here, ctx.cwd, ctx.start) if d) if os.path.isfile(p)), "") \
             if runs or "$" in name or ";" in name or ctx.lost else ""
-    if path.startswith(os.path.realpath(os.path.join(_HERE, os.pardir, "scripts")) + "/") or os.path.realpath(path or "/").startswith(
-            os.path.realpath(os.path.join(HOME, ".claude", "scripts")) + "/"):
+    own = [os.path.realpath(d) + "/" for d in (_HERE, os.path.join(_HERE, os.pardir, "scripts"), os.path.join(HOME, ".claude", "scripts"))]
+    if os.path.realpath(path or "/").startswith(tuple(own)) and not re.search("/tests/", path):
         return  # the harness's own, which a person reviews
     body = read_script(path) if path else None
     first = (body or "").split("\n", 1)[0]
@@ -1616,7 +1685,8 @@ def judge_program(name, text, kind, ctx, findings, here=""):
     inside, script = Findings(), Ctx(ctx.cwd, ctx.agent)
     script.level = ctx.level + 1
     script.start, script.here = ctx.cwd, here or ctx.here
-    script.in_script, script.scripts, script.vars = True, ctx.scripts, dict(ctx.vars)
+    script.in_script, script.scripts, script.vars, script.many = True, ctx.scripts, dict(ctx.vars), dict(ctx.many)
+    script.passed = [w for after in re.findall(re.escape(name) + r"((?:[ \t]+[\w./:=@%+-]+)+)", ctx.command) for w in after.split()]
     if len(text) > 262144:
         if script_scan.ROUTE_TEXT.search(text):
             inside.add(ASK, "remote", "it is too long to read, and it names a route to a host")
@@ -1668,6 +1738,10 @@ def check_launched(head, argv, ctx, findings, depth):
             findings.add(ASK, "remote", "`%s` gives `%s` words this guard cannot see." % (head, " ".join(args[i:])[:120]))
         if (base in script_scan.ROUTES or base == "aws") and args[i + 1:]:
             return check_remote(base, args[i:], ctx, findings)
+        if base in SHELLS and head in ("xargs", "parallel") and not args[i + 1:]:
+            findings.add(ASK, "remote", "`%s` gives `%s` scripts this guard cannot see." % (head, base))
+        if VARIABLE.fullmatch(a) and any(script_scan.ROUTE_TEXT.search(v) for v in meanings(a, ctx)):
+            judge_variable(a, [], "", ctx, findings, depth)
         text = ctx.words.get(a) or a
         if re.search(r"\s", a) and script_scan.ROUTE_TEXT.search(text):
             analyze(text, ctx, findings, depth + 1, False, text)
@@ -1725,6 +1799,7 @@ def analyze(command, ctx, findings, depth=0, remote_only=False, text=None, inner
     if text is None:
         # A word of an outer command has lost its newlines: where they are not known, a `#` ends nothing.
         text = ctx.words.get(command) or re.sub(r"(^|\s)#", r"\1", command) if depth else command
+    text = re.sub(r"\$\((?:which|command -v|type -P) ([\w./-]+)\)", r"\1", text)
     scanned = shell_scan.scan(text)
     note_words(text, ctx)
     note_vars(script_scan.arrays(text), ctx)
@@ -1736,15 +1811,17 @@ def analyze(command, ctx, findings, depth=0, remote_only=False, text=None, inner
         if not remote_only:
             check_harness(head, argv, writes, ctx, findings)
         if not argv:
-            note_vars({k: v for k, v in assigns.items() if v or k not in script_scan.arrays(text)}, ctx)  # `A=(...)` reads as `A=` here
+            note_vars({k: v for k, v in assigns.items() if v or k not in dict(script_scan.arrays(text))}, ctx)  # `A=(...)` reads as `A=` here
             continue
         if head == "for" and argv[2:3] == ["in"]:
-            note_vars({argv[1]: " ".join(argv[3:])}, ctx)
+            note_vars({argv[1]: " ".join(w for a in argv[3:] for w in (ctx.passed if a in ("$@", "$*") and ctx.passed else [a]))}, ctx)
         check_agent_commands(raw, argv, ctx, findings)
         if enabled(HOOK + ":remote"):
             words = argv[1:] if INTERPRETERS.match(head) and len(argv) > 1 else argv
             if os.path.basename(words[0]) == "remote.py" or names_remote_py(words[0], ctx):
                 check_remote_script(words, ctx, findings)
+            elif VARIABLE.fullmatch(argv[0]) and all(meanings(argv[0], ctx) or [""]):
+                pass  # judged below, as what it holds
             elif not ctx.in_script or head in NETWORK_HEADS:
                 check_named_host([expand(w, ctx) for w in raw], head, argv, ctx, findings)
             if head == "docker" and re.search(r"ssh://", " ".join(raw) + (ctx.vars.get("DOCKER_HOST") or "")) and not re.search(
@@ -1764,17 +1841,25 @@ def analyze(command, ctx, findings, depth=0, remote_only=False, text=None, inner
             check_launched(head, argv, ctx, findings, depth)
             if head in ("export", "local", "declare", "readonly", "typeset"):
                 note_vars(dict(a.split("=", 1) for a in argv[1:] if ENV_ASSIGN.match(a)), ctx)
-            elif re.fullmatch(r"\$(\w+|\{\w+(\[[@*]\]|:?-[\w./-]*)?\})", argv[0]) and not names_remote_py(argv[0], ctx) and expand(argv[0], ctx) != argv[0]:
-                shown = expand(argv[0], ctx) + " " + " ".join(shlex.quote(ctx.words.get(a) or a) for a in argv[1:])
-                analyze(shown, ctx, findings, depth + 1, False, shown)
+            elif head == "alias":
+                for a in argv[1:]:
+                    analyze(a.partition("=")[2], ctx, findings, depth + 1)
+            elif VARIABLE.fullmatch(argv[0]) and not names_remote_py(argv[0], ctx):
+                judge_variable(argv[0], argv[1:], text, ctx, findings, depth)
         if head in SHELLS:
             for j, a in enumerate(argv[1:-1], start=1):
                 if a == "-c" or (short_cluster(a) and "c" in a):
-                    analyze(expand(argv[j + 1], ctx) if re.fullmatch(r"\$\{?\w+\}?", argv[j + 1]) else argv[j + 1], ctx, findings, depth + 1, remote_only)
+                    if VARIABLE.fullmatch(argv[j + 1]):
+                        judge_variable(argv[j + 1], [], text, ctx, findings, depth, remote_only)
+                    else:
+                        analyze(argv[j + 1], ctx, findings, depth + 1, remote_only)
                     break
         elif head == "eval":
-            analyze(" ".join(expand(a, ctx) if re.fullmatch(r"\$\{?\w+\}?", a) else a for a in argv[1:]), ctx, findings, depth + 1, remote_only)
-        elif head in ("ssh", "scp", "rsync", "sftp", "mosh", "ssh-copy-id", "sshfs", "aws"):
+            if len(argv) == 2 and VARIABLE.fullmatch(argv[1]):
+                judge_variable(argv[1], [], text, ctx, findings, depth, remote_only)
+            else:
+                analyze(" ".join(expand(a, ctx) for a in argv[1:]), ctx, findings, depth + 1, remote_only)
+        elif head in ("ssh", "scp", "rsync", "sftp", "mosh", "ssh-copy-id", "sshfs", "aws") or head in MANY_HOSTS:
             check_remote(head, argv, ctx, findings)
         elif remote_only:
             continue

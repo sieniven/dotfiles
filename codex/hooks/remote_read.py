@@ -204,7 +204,7 @@ CLOSERS = {"done", "fi", "}", "break", "continue"}
 BIN_DIRS = {"", "/bin", "/usr/bin", "/sbin", "/usr/sbin"}
 ASSIGN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=")
 # A variable that changes what a later command runs or loads.
-LOADED = re.compile(r"PATH|IFS|ENV|LD_.*|GIT_.*|BASH.*|SYSTEMD_.*|.*PAGER|.*OPEN|.*EDITOR|.*_OPTIONS")
+LOADED = re.compile(r"PATH|IFS|ENV|PS4|GREP|LD_.*|GIT_.*|BASH.*|SYSTEMD_.*|.*PAGER|.*OPEN|.*EDITOR|.*_OPTIONS")
 
 
 class Options:
@@ -439,7 +439,7 @@ def command_is_read(argv):
             continue
         m = ASSIGN.match(argv[0])
         if m:
-            if LOADED.fullmatch(m.group(1)):
+            if LOADED.fullmatch(m.group(1)) or "$(" in argv[0] or "`" in argv[0]:  # `x='a[$(y)]'`: arithmetic runs it
                 return False
             argv.pop(0)
             assigned = True
@@ -465,7 +465,7 @@ def command_is_read(argv):
     name, args = os.path.basename(argv[0]), argv[1:]
     if name in CLOSERS:
         return not args
-    if name in ("test", "[", "[[", "printf", "read") and any("$(" in a or "`" in a for a in args):
+    if name in ("test", "[", "[[", "printf", "read", "for") and any("$(" in a or "`" in a for a in args):
         return False  # a subscript in one of these is evaluated: `test -v 'a[$(x)]'`
     if name == "for":
         return len(args) >= 1 and re.fullmatch(r"\w+", args[0]) is not None and args[1:2] in ([], ["in"]) \

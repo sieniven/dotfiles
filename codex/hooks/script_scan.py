@@ -23,6 +23,8 @@ SAYS = {"print", "log", "debug", "info", "warning", "error", "critical", "except
 SHELLS = {"bash", "sh", "zsh"}
 NAMES_ROUTE = re.compile(r"\b(ssh|scp|sftp|rsync|mosh)\b|start-session|send-command")
 # A file whose name says that it is a program.
+# Any word for a way to a host, where a command cannot be seen.
+NAMES_HOST_COMMAND = re.compile(r"(?i)\b(ssh|scp|sftp|rsync|mosh|ssm)\b|remote\.py|start-session|send-command")
 SCRIPT = re.compile(r"[\w.-]+\.(?:sh|bash|zsh|py|pl|rb|js|mjs|exp)$")
 RUNS_SCRIPT = re.compile(r"(?:(?:bash|sh|zsh|python[\d.]*|uv run)\s+)?[\w./~$-]+\.(?:sh|bash|py)(?:\s|$)")
 LIBRARIES = {"paramiko", "asyncssh", "fabric", "pexpect", "sshtunnel", "netmiko", "pssh"}
@@ -45,8 +47,13 @@ def python_commands(code, strings=True):
             tree = ast.parse(code)
     except Exception:  # noqa: BLE001 - not Python, or a newer one than this
         return ["ssh $X"] if STARTS_PROGRAMS.search(code.replace("`", "")) and NAMES_ROUTE.search(code) else []
-    out, starts, said = [], False, set()
+    out, starts, said, handed, grown, joined = [], False, set(), [], set(), set()
     for node in ast.walk(tree):
+        # `["ssh", "-T"] + [host, command]`, `SSH + [...]`, `[*SSH, ...]`: the rest of the words stand elsewhere.
+        parts = [node.left, node.right] if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add) else \
+            [node.target, node.value] if isinstance(node, ast.AugAssign) else [node.value] if isinstance(node, ast.Starred) else []
+        joined.update(p for p in parts if isinstance(p, (ast.List, ast.Tuple)))
+        grown.update(p.id for p in parts if isinstance(p, ast.Name))
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""]
             if any(n.split(".")[0] in LIBRARIES for n in names):
@@ -62,15 +69,31 @@ def python_commands(code, strings=True):
             if name in RUNNERS:
                 starts = True
                 words = [_word(a) for a in node.args]
-                if name.startswith(("exec", "spawn", "create_subprocess_exec")) and len(words) > 1 and words[0]:
+                if len(words) > 1 and words[0] and (name.startswith(("exec", "spawn", "create_subprocess_exec")) or os.path.basename(words[0]) in ROUTES):
                     out.append(_shell(words))
                 elif words[:1] and words[0]:
                     out.append(words[0])
+            words = [_word(a) for a in node.args]
+            if name not in SAYS and name not in RUNNERS and len(words) > 1 and words[0]:
+                if os.path.basename(words[0]) in ROUTES:
+                    handed.append(_shell(words))  # `run("ssh", host, "reboot")`
+                elif words[0] in ("ssm", "ec2") and words[1]:
+                    handed.append("aws " + _shell(words))
+            if name in ("extend", "append", "insert") and isinstance(node.func, ast.Attribute):
+                grown.add(getattr(node.func.value, "id", ""))
             if name in SAYS:
                 said.update(n for a in node.args + [k.value for k in node.keywords] for n in ast.walk(a))
             said.update(k.value for k in node.keywords if k.arg in ("help", "description", "epilog", "usage", "prog"))
     if starts:
+        out += handed
         for node in ast.walk(tree):
+            if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id in grown for t in node.targets):
+                joined.add(node.value)
+            if node in joined and isinstance(node, (ast.List, ast.Tuple)) and node.elts and os.path.basename(_word(node.elts[0]) or "") in ROUTES:
+                out.append(_shell([_word(e) for e in node.elts] + [None, None]))
+                continue
+            if node in joined and isinstance(node, (ast.List, ast.Tuple)) and node.elts and _word(node.elts[0]) in ("ssm", "ec2"):
+                out.append("aws " + _shell([_word(e) for e in node.elts]))
             if node in said:
                 continue
             if isinstance(node, (ast.List, ast.Tuple)) and len(node.elts) > 1:
@@ -101,7 +124,7 @@ def recipe(text, names):
     bodies, current, values = {}, None, {}
     for line in text.split("\n"):
         var = re.match(r"(?:export\s+)?([A-Za-z_]\w*)\s*[:?]?=\s*(.*)", line)
-        m = None if var else re.match(r"@?([A-Za-z_][\w.-]*)((?:\s+[^:\s]+|\s*=\s*(?:\"[^\"]*\"|'[^']*'))*)\s*::?(?!=)(.*)$", line)
+        m = None if var else re.match(r"@?([A-Za-z_%][\w.%-]*)((?:\s+[^:\s]+|\s*=\s*(?:\"[^\"]*\"|'[^']*'))*)\s*::?(?!=)(.*)$", line)
         if var:
             values[var.group(1)] = var.group(2).strip().strip("\"'")
             current = None
@@ -115,8 +138,12 @@ def recipe(text, names):
             current[1].append(line.strip().lstrip("@-"))
         elif line.strip() and not line.startswith("#"):
             current = None
+    for alias, name in re.findall(r"^alias\s+([\w-]+)\s*:=\s*([\w-]+)", text, re.M):
+        bodies.setdefault(alias, ([name], []))
     first = next(iter(bodies), None)
-    queue, out = [n for n in names if n in bodies] or ([first] if first else []), []
+    # A name that is not seen, `just $r`, `make deploy-x` with a `deploy-%` rule: any of them may be meant.
+    unseen = any("$" in n for n in names) or names and (any("%" in n for n in bodies) or re.search(r"^mod\b", text, re.M))
+    queue, out = [n for n in names if n in bodies] or (list(bodies) if unseen else [first] if first else []), []
     for name in queue:
         out += bodies[name][1]
         queue += [n for n in bodies[name][0] if n in bodies and n not in queue]
@@ -135,8 +162,16 @@ IMPORTS = re.compile(r"^(?:import\??|-?include|mod\s+\w+)\s+['\"]?([^\s'\"]+)", 
 
 
 def arrays(text):
-    """NAME -> the words of each `NAME=(...)` in shell text."""
-    return dict(re.findall(r"(?:^|[\s;])(\w+)=\(([^()`]*)\)", text))
+    """(NAME, its words) for each `NAME=(...)` in shell text, with what `NAME+=(...)` adds."""
+    out = []
+    for name, more, words in re.findall(r"(?:^|[\s;])(\w+)(\+?)=\(([^()`]*)\)", text):
+        words = " ".join(re.sub(r"(?m)(^|\s)#.*$", "", words).split())
+        before = next((i for i in range(len(out) - 1, -1, -1) if out[i][0] == name), None) if more else None
+        if before is None:
+            out.append((name, words))
+        else:
+            out[before] = (name, out[before][1] + " " + words)
+    return out
 
 
 def schedule(text):
