@@ -13,8 +13,10 @@ The route is machine-local, one host per line in ~/.claude/local/remote-hosts:
 
 Without --write only a read goes out: `hooks/remote_read.py` judges the command as it
 stands here, after any shell, script or program that built it, and the rest is refused
-with exit 3. `hooks/bash_guard.py` (check `remote`) asks the user wherever it sees
---write or --root. The machine's dev hosts take anything. The command is one argument:
+with exit 3. `hooks/bash_guard.py` (check `remote`) asks the user wherever a command
+shows --write or --root. From an agent both are refused when the command it typed does
+not show them, as in a script that holds them: nobody was asked about that. The
+machine's dev hosts take anything. The command is one argument:
 standard input is never sent, and a host not in the file is refused.
 """
 
@@ -73,6 +75,38 @@ def is_read(command):
         return False
 
 
+def ancestors():
+    """The command line of each process above this one, nearest first."""
+    lines, pid = [], os.getppid()
+    while pid > 1 and len(lines) < 60:
+        done = subprocess.run(["ps", "-ww", "-o", "ppid=,command=", "-p", str(pid)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, timeout=10)
+        parent, _, line = done.stdout.decode(errors="replace").strip().partition(" ")
+        if not parent.isdigit():
+            break
+        lines.append(line)
+        pid = int(parent)
+    return lines
+
+
+def was_asked(flags, lines, environ, terminal):
+    """True when a person saw `flags`: an agent's shell carries the command it was given in its own command line, which is
+    the text the guard asked about. With no agent above, a person at a terminal is asked here."""
+    typed = [line for line in lines if "/shell-snapshots/" in line]
+    typed += [line for line, parent in zip(lines, lines[1:]) if re.match(r"\S*codex\b", parent)]
+    if typed:
+        return "remote.py" in typed[-1] and all(flag in typed[-1] for flag in flags)
+    return not environ.get("CLAUDECODE") and terminal()
+
+
+def confirm():
+    try:
+        with open("/dev/tty", "r+", encoding="utf-8", buffering=1) as tty:
+            tty.write("remote.py: this may change the host. Type yes to send it: ")
+            return tty.readline().strip() == "yes"
+    except (OSError, ValueError):
+        return False
+
+
 def ssh_argv(target, command):
     return ["ssh", "-n", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ForwardAgent=no",
             "-o", "ClearAllForwardings=yes", target, command]
@@ -117,9 +151,10 @@ def main(argv):
         for name, (route, target, options) in hosts.items():
             print(name, route, target, *("%s=%s" % kv for kv in options.items()))
         return 0
-    user, write = "ubuntu", False
+    flags = []
     while argv[:1] in (["--root"], ["--write"]):
-        user, write, argv = "root" if argv[0] == "--root" else user, write or argv[0] == "--write", argv[1:]
+        flags, argv = flags + argv[:1], argv[1:]
+    user, write = "root" if "--root" in flags else "ubuntu", "--write" in flags
     if len(argv) != 2 or argv[0].startswith("-") or not argv[1].strip():
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2
@@ -130,6 +165,10 @@ def main(argv):
     if not write and argv[0] not in dev_hosts() and not is_read(argv[1]):
         print("remote.py: not sent to %s: this is not a plain read. Send a simpler read, or, with the user's permission for"
               " this one action, `remote.py --write %s '...'`." % (argv[0], argv[0]), file=sys.stderr)
+        return 3
+    if flags and argv[0] not in dev_hosts() and not was_asked(flags, ancestors(), os.environ, confirm):
+        print("remote.py: not sent to %s: %s must stand in the command itself, where the user is asked about it, and not in a script"
+              " or a tmux session." % (argv[0], " and ".join(flags)), file=sys.stderr)
         return 3
     if route == "ssm":
         return run_ssm(target, options, argv[1], user)

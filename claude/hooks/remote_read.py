@@ -197,6 +197,7 @@ PLAIN = {
     "cat", "head", "grep", "egrep", "fgrep", "zgrep", "zcat", "ls", "stat", "wc", "cd", "true", "false", ":", "echo", "printf",
     "cut", "uname", "tr", "cmp", "paste", "test", "[", "[[", "read", "sha256sum", "md5sum", "base64", "df", "du", "free",
     "uptime", "id", "whoami", "nproc", "readlink", "realpath", "basename", "dirname", "pgrep", "seq", "jq",
+    "pwd", "tac", "nl", "fold", "comm", "diff", "strings", "zstdcat", "xzcat", "bzcat", "lscpu", "lsblk", "vmstat", "iostat", "mpstat", "last", "groups", "getconf",
 }
 OPENERS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "time"}
 CLOSERS = {"done", "fi", "}", "break", "continue"}
@@ -332,7 +333,7 @@ def _awk(args):
 
 
 # A GET can still be a command to the process behind it: only the paths that report.
-_LOOPBACK = r"(?:https?://)?(?:127\.0\.0\.1|localhost)(?::\d+)?(?:/(?:metrics|healthz?|readyz?|livez?|status|version|api/nodes(?:/[\w/-]*)?|api/v1/(?:query|query_range|series|labels|targets|rules|alerts))?/?(?:\?.*)?)?"
+_LOOPBACK = r"(?:https?://)?(?:127\.0\.0\.1|localhost)(?::\d+)?(?:/(?:metrics(?:\?.*)?|healthz?|readyz?|livez?|status|version|api/nodes/mandate(?:/long|/days)?(?:\?.*)?)?/?)?"
 _PRIVATE = r"(?:https?://)?(?:127\.0\.0\.1|localhost|10(?:\.\d+){3}|192\.168(?:\.\d+){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d+){2})(?::\d+)?"
 # Prometheus takes its queries by GET and by POST.
 _PROMETHEUS = _PRIVATE + r"/api/v1/(?:query|query_range|series|labels|label/[\w.]+/values|targets|rules|alerts|metadata)(?:\?.*)?"
@@ -381,7 +382,29 @@ def _ps(args):
     return not (args and re.match(r"[A-Za-z]*[eE]", args[0]))  # `ps auxe` prints environments
 
 
+def _docker(args):
+    return args[:1] in (["ps"], ["images"], ["logs"], ["version"], ["info"]) or args[:2] == ["stats", "--no-stream"]
+
+
+def _ip(args):
+    args = list(args)
+    while args and re.fullmatch(r"-(br|brief|[46sdjoc]|details|json)", args[0]):
+        args.pop(0)
+    return re.fullmatch(r"a|addr|address|r|route|l|link|n|neigh|rule", args[0] if args else "") is not None \
+        and (len(args) == 1 or args[1] in ("show", "list", "ls") or args[0] in ("r", "route") and args[1] == "get")
+
+
+def _dmesg(args):
+    return options(args, r"-[THkxLPet]+|--ctime|--human|--kernel|--nopager|--decode|--(level|facility|since|until|time-format)=.+", "-l|-f") is not None
+
+
 RULES = {
+    "docker": _docker, "ip": _ip, "dmesg": _dmesg,
+    "crontab": lambda a: a == ["-l"],
+    "tmux": lambda a: a in (["ls"], ["list-sessions"], ["list-windows", "-a"], ["list-panes", "-a"]),
+    "netstat": lambda a: all(re.fullmatch(r"-[tuxlnpaoers46]+", x) for x in a),
+    "top": lambda a: len(a) >= 1 and "b" in a[0] and all(re.fullmatch(r"-[bcHi1]*(n\d*)?|\d+", x) for x in a),
+    "python3": lambda a: a in (["--version"], ["-V"]),
     "tail": _tail, "journalctl": _journalctl, "date": _date, "sort": _sort, "uniq": _uniq, "gzip": _gzip, "sed": _sed,
     "awk": _awk, "gawk": _awk, "mawk": _awk, "curl": _curl, "systemctl": _systemctl, "git": _git, "ps": _ps,
     "find": _find, "ss": _ss,

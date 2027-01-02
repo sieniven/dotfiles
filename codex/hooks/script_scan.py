@@ -14,10 +14,17 @@ import warnings
 OPERATOR = re.compile(r"\|\||&&|;;|\|&|&>>|&>|>>|>\||>&|<<<|<<-|<<|<&|<>|>|<|[;&|()]")
 ROUTES = {"ssh", "scp", "sftp", "rsync", "mosh", "remote.py"}
 # A route to another host where a shell would look for a command.
-ROUTE_TEXT = re.compile(r"(?:^|[;&|(\n`{]|\b(?:sudo|exec|do|then|else|timeout\s+\S+))\s*(?:[\w./~$-]*/)?(?:ssh|scp|sftp|rsync|mosh|remote\.py|aws)\s")
+ROUTE_TEXT = re.compile(r"(?:^|[;&|(\n`{]|\b(?:sudo|exec|do|then|else|time|watch|python[\d.]*(?:\s+-\w+)*|uv\s+run|timeout\s+\S+))\s*(?:[\w./~$-]*/)?(?:ssh|scp|sftp|rsync|mosh|remote\.py|aws)\s")
 RUNNERS = {"run", "Popen", "call", "check_call", "check_output", "system", "popen", "getoutput", "getstatusoutput",
            "create_subprocess_exec", "create_subprocess_shell", "spawn", "execv", "execvp", "execve", "execl", "execlp", "spawnv", "spawnvp", "spawnl", "spawnlp"}
 STARTS_PROGRAMS = re.compile(r"\b(subprocess|system|popen|exec[lv]\w*|spawn\w*|pexpect|child_process|Net::SSH)\b|`")
+SAYS = {"print", "log", "debug", "info", "warning", "error", "critical", "exception", "write", "add_argument", "ArgumentParser", "compile", "startswith",
+        "endswith", "count", "replace", "search", "match", "fullmatch", "findall", "sub", "index", "find", "assertEqual", "assertIn", "exit"}
+SHELLS = {"bash", "sh", "zsh"}
+NAMES_ROUTE = re.compile(r"\b(ssh|scp|sftp|rsync|mosh)\b|start-session|send-command")
+# A file whose name says that it is a program.
+SCRIPT = re.compile(r"[\w.-]+\.(?:sh|bash|zsh|py|pl|rb|js|mjs|exp)$")
+RUNS_SCRIPT = re.compile(r"(?:(?:bash|sh|zsh|python[\d.]*|uv run)\s+)?[\w./~$-]+\.(?:sh|bash|py)(?:\s|$)")
 LIBRARIES = {"paramiko", "asyncssh", "fabric", "pexpect", "sshtunnel", "netmiko", "pssh"}
 
 
@@ -29,61 +36,97 @@ def _word(node):
     return None
 
 
-def python_commands(code):
-    """Shell text for each command the code may start that could reach a host, or a shell, or a script."""
+def python_commands(code, strings=True):
+    """Shell text for each command the code may start that could reach a host, or a shell, or a script. Without `strings`,
+    a whole command in one string counts only where it is run: a test file holds many that are data."""
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             tree = ast.parse(code)
     except Exception:  # noqa: BLE001 - not Python, or a newer one than this
-        return ["ssh $X"] if STARTS_PROGRAMS.search(code) and re.search(r"\b(ssh|scp|rsync)\b|start-session|send-command", code) else []
-    out, starts = [], False
+        return ["ssh $X"] if STARTS_PROGRAMS.search(code.replace("`", "")) and NAMES_ROUTE.search(code) else []
+    out, starts, said = [], False, set()
     for node in ast.walk(tree):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""]
             if any(n.split(".")[0] in LIBRARIES for n in names):
                 out.append("ssh $X")
+            starts = starts or any(n.split(".")[0] in ("subprocess", "pty", "sh", "plumbum", "invoke") for n in names)
+        elif isinstance(node, ast.Expr):
+            said.add(node.value)  # a docstring
         elif isinstance(node, ast.Call):
             name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
-            if name in ("send_command", "start_session") and any(k.arg in ("InstanceIds", "Target") for k in node.keywords):
+            if re.fullmatch(r"send_command|start_session|(reboot|stop|start|terminate)_instances", name) \
+                    and any(k.arg in ("InstanceIds", "Target", "Targets") for k in node.keywords):
                 out.append("aws ssm send-command $X")
             if name in RUNNERS:
                 starts = True
-                if node.args and isinstance(node.args[0], (ast.Constant, ast.JoinedStr)):
-                    words = [_word(a) for a in node.args]
-                    spread = name.startswith(("exec", "spawn", "create_subprocess_exec")) and len(words) > 1
-                    if words[0]:
-                        out.append(" ".join(shlex.quote(w) if w else '"$X"' for w in words) if spread else words[0])
+                words = [_word(a) for a in node.args]
+                if name.startswith(("exec", "spawn", "create_subprocess_exec")) and len(words) > 1 and words[0]:
+                    out.append(_shell(words))
+                elif words[:1] and words[0]:
+                    out.append(words[0])
+            if name in SAYS:
+                said.update(n for a in node.args + [k.value for k in node.keywords] for n in ast.walk(a))
+            said.update(k.value for k in node.keywords if k.arg in ("help", "description", "epilog", "usage", "prog"))
     if starts:
         for node in ast.walk(tree):
+            if node in said:
+                continue
             if isinstance(node, (ast.List, ast.Tuple)) and len(node.elts) > 1:
                 words = [_word(e) for e in node.elts]
-                head = os.path.basename(words[0] or "")
-                reaches = head in ROUTES and os.path.basename(words[1] or "") not in ROUTES or head in ("bash", "sh", "zsh") \
-                    or "ssm" in words and ("start-session" in words or "send-command" in words) \
-                    or any(w and os.path.basename(w) == "remote.py" for w in words)
-                if reaches:
-                    out.append(" ".join(shlex.quote(w) if w and w != "$X" else '"$X"' for w in words))
-    return list(dict.fromkeys(out))[:50]
+                names = [os.path.basename(w or "") for w in words]
+                at = next((i for i, n in enumerate(names[:-1]) if n in ROUTES | {"aws"} | SHELLS), None)
+                if at is not None and names[at + 1] not in ROUTES and not (names[at] == "aws" and "ssm" not in names and "ec2" not in names):
+                    out.append(_shell(words[at:]))
+                elif any(SCRIPT.search(n) for n in names):
+                    out.append(_shell(words))
+            elif isinstance(node, (ast.List, ast.Tuple)) and len(node.elts) == 1 and SCRIPT.search(_word(node.elts[0]) or ""):
+                out.append(_shell([_word(node.elts[0])]))
+            else:
+                text = _word(node)
+                if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
+                    text = re.sub(r"%[-\w.]*[a-z]", "$X", _word(node.left) or "")
+                if strings and text and re.search(r"\s", text) and (ROUTE_TEXT.search(text) or RUNS_SCRIPT.match(text)):
+                    out.append(text)
+    return list(dict.fromkeys(out))[:200]
+
+
+def _shell(words):
+    return " ".join(shlex.quote(w) if w and w != "$X" else '"$X"' for w in words)
 
 
 def recipe(text, names):
     """The lines a justfile or a Makefile runs for `names`, and for the recipes those depend on."""
-    bodies, current = {}, None
+    bodies, current, values = {}, None, {}
     for line in text.split("\n"):
-        m = re.match(r"@?([A-Za-z_][\w.-]*)([^:=]*):(?!=)\s*([^=]*)$", line)
-        if m:
-            current = m.group(1)
-            bodies[current] = (re.findall(r"[A-Za-z_][\w.-]*", m.group(3)), [])
+        var = re.match(r"(?:export\s+)?([A-Za-z_]\w*)\s*[:?]?=\s*(.*)", line)
+        m = None if var else re.match(r"@?([A-Za-z_][\w.-]*)((?:\s+[^:\s]+|\s*=\s*(?:\"[^\"]*\"|'[^']*'))*)\s*::?(?!=)(.*)$", line)
+        if var:
+            values[var.group(1)] = var.group(2).strip().strip("\"'")
+            current = None
+        elif m:
+            current = (re.findall(r"[A-Za-z_][\w.-]*", m.group(3).split("#")[0]), [])
+            for name, default in re.findall(r"[$*+]*(\w+)\s*=\s*(\"[^\"]*\"|'[^']*'|\w+)", m.group(2)):
+                values.setdefault(name, default.strip("\"'"))
+            for name in [m.group(1)] + ([] if "=" in m.group(2) else re.findall(r"[A-Za-z_][\w.-]*", m.group(2))):
+                bodies.setdefault(name, current)
         elif current and (line[:1] in (" ", "\t") or not line.strip()):
-            bodies[current][1].append(re.sub(r"\{\{.*?\}\}|\$\([\w.@<^*-]+\)", "$X", line.strip().lstrip("@-")).replace("$$", "$"))
+            current[1].append(line.strip().lstrip("@-"))
         elif line.strip() and not line.startswith("#"):
             current = None
-    queue, out = [n for n in names if n in bodies] or list(bodies)[:1], []
+    first = next(iter(bodies), None)
+    queue, out = [n for n in names if n in bodies] or ([first] if first else []), []
     for name in queue:
         out += bodies[name][1]
         queue += [n for n in bodies[name][0] if n in bodies and n not in queue]
-    return "\n".join(out)
+
+    def value(m):
+        return values.get(next((g for g in m.groups() if g), ""), "$X")
+    body = "\n".join(out)
+    for _ in range(3):
+        body = re.sub(r"\{\{\s*(\w+)\s*\}\}|\$\((\w+)\)|\$\{(\w+)\}", value, body)
+    return re.sub(r"\{\{.*?\}\}", "$X", body).replace("$$", "$")
 
 
 def pipelines(tokens):

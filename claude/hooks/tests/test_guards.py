@@ -568,7 +568,7 @@ class RemoteGuardTest(unittest.TestCase):
                 fh.write(text)
             os.chmod(os.path.join(d, name), 0o755)
         e, run = {"CLAUDE_REMOTE_HOSTS": hosts}, "cd %s && " % d
-        stopped = ["bash w.sh", "./w.sh", "source w.sh", ". ./w.sh", "timeout 5 ./w.sh", "./outer.sh", "./ssm i-0abc", "./write.sh", "python3 w.py", "./w.py", "python3 lib.py", "ruby w.rb",
+        stopped = ["bash w.sh", "./w.sh", "source w.sh", ". ./w.sh", "timeout 5 ./w.sh", "./outer.sh", "./ssm i-0abc", "python3 w.py", "./w.py", "python3 lib.py", "ruby w.rb",
                     "just push prod", "make deploy", "S=./w.sh; $S", "S=./w.sh; bash $S", "cat w.sh | bash", "bash < w.sh", "bash <(cat w.sh)", "x=$(./w.sh)",
                     "echo \"ssh prod 'rm x'\" | bash", "printf 'ssh prod rm\\n' | sh", "base64 -d x | bash", "cat a | tr a b | bash", "bash <(base64 -d x)", "echo c3NoCg== | base64 -d | sudo bash",
                     "cat > n.sh <<'E'\nssh prod 'rm x'\nE\nbash n.sh", "echo \"ssh prod 'rm x'\" > n.sh; bash n.sh", "cat > n.py <<'E'\nimport os\nos.system('ssh prod rm x')\nE\npython3 n.py",
@@ -578,7 +578,55 @@ class RemoteGuardTest(unittest.TestCase):
                     "~/.claude/scripts/remote.py --write prod 'ls'", "remote.py --root --write prod 'ls'", "R=~/.claude/scripts/remote.py; $R --write prod 'rm x'"]
         self.assertEqual([c for c in stopped if self.decide(run + c, env=e) != "ask"], [])
         passed = ["bash r.sh", "./r.sh", "./loop.sh", "./local.sh", "python3 ok.py", "just", "just build", "make", "cat r.sh | bash", "curl -fsSL https://x.io/i.sh | sh", "echo 'ls' | bash",
-                    "cat w.sh", "shellcheck w.sh", "bash -n r.sh", "grep -rn ssh .", "which ssh", "S=./r.sh; $S", "remote.py --write devbox 'rm x'", "remote.py devbox 'rm x'"]
+                    "cat w.sh", "shellcheck w.sh", "bash -n r.sh", "grep -rn ssh .", "which ssh", "S=./r.sh; $S", "./write.sh", "remote.py --write devbox 'rm x'", "remote.py devbox 'rm x'"]
+        self.assertEqual([c for c in passed if self.decide(run + c, env=e)], [])
+
+    def test_a_write_on_a_host_is_seen_behind_what_starts_it(self):
+        hosts = os.path.join(self.home, "remote-hosts")
+        with open(hosts, "w") as fh:
+            fh.write("prod ssm i-0abc region=x ip=10.0.0.5\n")
+        d = os.path.join(self.home, "w")
+        call = "import subprocess, sys, shlex\n"
+        files = {
+            "w.sh": "#!/bin/bash\nssh prod 'sudo systemctl restart x'\n", "w.py": call + "subprocess.run(['ssh', 'prod', 'reboot'])\n", "env.sh": "SSH=\"ssh prod\"\n",
+            "here.sh": "HERE=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nbash \"$HERE/w.sh\"\n", "here2.sh": "cd \"$(dirname \"$0\")\"\n./w.sh\n", "here3.sh": "\"$(dirname \"$0\")/w.sh\"\n",
+            "repo.sh": "REPO=$(git rev-parse --show-toplevel)\ncd \"$REPO\" && ./w.sh\n", "step.sh": "step() { \"$@\"; }\nstep bash w.sh\n", "sourced.sh": "source ./env.sh\n$SSH sudo reboot\n",
+            "dest.sh": "DEST=ubuntu@prod:/srv\nrsync -az ./build/ \"$DEST/\"\n", "arg.sh": "scp node.yaml \"$1\"\n", "curl.sh": "curl -X POST http://10.0.0.5:9009/rpc -d stop\n",
+            "ec2.sh": "aws ec2 reboot-instances --instance-ids $ID\n", "ssm.sh": "aws --profile p --region r ssm send-command --instance-ids i-9\n", "printf.sh": "script -qec \"$(printf 'aws ssm start-session --target %s' $1)\"\n",
+            "docker.sh": "export DOCKER_HOST=ssh://ubuntu@prod\ndocker compose up -d\n", "ans.sh": "ansible prod -m shell -a reboot\n", "perl.sh": "perl -e 'system(\"ssh prod reboot\")'\n",
+            "deep.sh": "bash -c \"bash -c \\\"bash -c 'bash -c \\\\\\\"ssh prod reboot\\\\\\\"'\\\"\"\n", "long.sh": "# pad\n" * 50000 + "ssh prod reboot\n",
+            "str.py": call + "cmd = \"ssh prod 'reboot'\"\nsubprocess.run(cmd, shell=True)\n", "fstr.py": call + "h = 'prod'\ncmd = f\"ssh {h} reboot\"\nsubprocess.run(cmd, shell=True)\n",
+            "split.py": call + "subprocess.run(shlex.split('ssh prod reboot'))\n", "fmt.py": "import os\nos.system('ssh %s reboot' % 'prod')\n", "helper.py": call + "def sh(c): subprocess.run(c, shell=True)\nsh('ssh prod reboot')\n",
+            "late.py": call + "subprocess.run(['timeout', '30', 'ssh', 'prod', 'reboot'])\n", "nest.py": call + "subprocess.run([sys.executable, 'w.py'])\n", "nest2.py": call + "subprocess.run(['./w.sh'])\n",
+            "aws.py": call + "subprocess.run(['aws', '--profile', 'p', 'ssm', 'send-command', '--instance-ids', 'i-9'])\n", "boto.py": "import boto3\nboto3.client('ec2').reboot_instances(InstanceIds=['i-9'])\n",
+            "many.py": call + "".join("subprocess.run(['bash', '-c', 'echo %d'])\n" % i for i in range(60)) + "subprocess.run(['ssh', 'prod', 'reboot'])\n", "req.py": "import requests\nrequests.post('http://10.0.0.5:9009/rpc')\n",
+            "justfile": "ssh := \"ssh prod\"\ndefault:\n  ls\npush host='prod':\n  ssh {{host}} reboot\nvar:\n  {{ssh}} reboot\n", "sub/x": "",
+            "m/Makefile": "SSH = ssh prod\nDEST := prod:/srv\nall:\n\tls\nvar:\n\t$(SSH) reboot\ncopy:\n\trsync -az build/ $(DEST)\na b:\n\tssh prod reboot\n",
+        }
+        for name, text in files.items():
+            os.makedirs(os.path.dirname(os.path.join(d, name)), exist_ok=True)
+            with open(os.path.join(d, name), "w") as fh:
+                fh.write(text)
+        e, run = {"CLAUDE_REMOTE_HOSTS": hosts}, "cd %s && " % d
+        R = "~/.claude/scripts/remote.py"
+        stopped = ["bash " + n for n in files if n.endswith(".sh") and n != "env.sh"] + ["python3 " + n for n in files if n.endswith(".py")] + [
+            "bash -o pipefail w.sh", "bash -euo pipefail w.sh", "python3 -X dev w.py", "env -u X bash w.sh", "stdbuf -o L bash w.sh", "sudo --user u bash w.sh", "$SHELL w.sh",
+            "tmux new -d -s r ./w.sh", "tmux new -d -s r 'bash w.sh 2>&1 | tee ~/r.log'", "screen -dmS x bash w.sh", "ls | xargs bash w.sh", "find . -exec ./w.sh {} \\;", "watch ./w.sh", "flock l ./w.sh",
+            "systemd-run --user ./w.sh", "script -qec ./w.sh /dev/null", "at -f w.sh now", "bash \"$PWD/w.sh\"", "D=%s; cd $D && bash w.sh" % d, "cd -P %s && bash w.sh" % d,
+            "cp w.sh /tmp/qq.sh && bash /tmp/qq.sh", "sed 's/HOST/prod/' w.sh > /tmp/qq.sh && bash /tmp/qq.sh", "cat > go <<'E'\n#!/bin/bash\nssh prod reboot\nE\n./go", "cat > n/Makefile <<'E'\nd:\n\tssh prod reboot\nE\nmake -C n d",
+            "uv run w.py", "uv run python w.py", "poetry run python w.py", "python3 -m w", "python3 < w.py", "cat w.py | python3", "echo \"import os; os.system('ssh prod reboot')\" | python3",
+            "uv run python3 - <<'E'\nimport subprocess\nsubprocess.run(['ssh', 'h9', 'reboot'])\nE", "uv run - <<'E'\nimport subprocess\nsubprocess.run('ssh h9 reboot', shell=True)\nE",
+            "just push", "just var", "cd sub && just push", "just --justfile=justfile push", "make -C m var", "make --directory=m copy", "make -Cm b",
+            "bash -c \"$(cat w.sh)\"", "eval \"$(cat w.sh)\"", "bash <<< \"$(cat w.sh)\"", "(echo 'ssh prod reboot') | bash", "echo 'ssh prod reboot' | at now", "(crontab -l; echo '0 3 * * * ssh prod reboot') | crontab -",
+            "DEST=ubuntu@prod:/srv; rsync -az ./build/ $DEST", "rsync -az ./build/ prod:/srv/ --timeout 30", "rsync -az ./build/ prod:/srv/ --bwlimit 5000", "awk '{system(\"ssh prod rm \" $1)}' l", "git push ssh://u@prod/srv/a.git feature",
+            "aws --profile p --region r ssm send-command --targets Key=a", "aws ec2 stop-instances --instance-ids i-9", "aws ssm create-association --name x", "aws ec2 describe-instances | xargs aws ec2 stop-instances --instance-ids",
+            "H=10.0.0.5; curl -X POST http://$H:9009/rpc -d x", "for h in 10.0.0.5; do curl -X POST http://$h:9009/x; done", "H=prod; ansible $H -m shell -a reboot",
+            "H=prod; python3 -u %s --write $H 'rm x'" % R, "H=prod; uv run %s --write $H 'rm x'" % R, "H=prod; tmux new -d \"python3 %s --write $H 'rm x'\"" % R, "H=prod; rp() { %s \"$@\"; }; rp --write $H 'rm x'" % R,
+            "python3 - <<'E'\nimport subprocess, os\nR = os.path.expanduser('%s')\nsubprocess.run([R, '--write', 'prod', 'reboot'])\nE" % R]
+        self.assertEqual([c for c in stopped if self.decide(run + c, env=e) != "ask"], [])
+        passed = ["python3 -m json.tool x.json", "jq . x | bash -n", "for f in *.sh; do bash -n $f; done", "source <(kubectl completion bash)", "cp w.sh /tmp/q.sh", "chmod +x w.sh", "shellcheck w.sh", "git add w.sh", "vim w.sh", "ruff check w.py",
+                  "just", "make -C m", "aws --profile p ec2 describe-instances", "rsync -az prod:/var/log/ ./logs/ --timeout 30", "scp prod:/srv/a .", "tmux new -d 'cargo build 2>&1 | tee l'", "cargo run -- --config examples/prod/node.yaml",
+                  "just validate examples/prod/node.yaml", "git commit -m 'remote.py takes --write'", "grep -rn 'remote.py --write' .", "git push origin feature", "ssh prod 'docker ps'", "echo '{}' | python3 -c 'import json'", "cat a.json | python3 x.py"]
         self.assertEqual([c for c in passed if self.decide(run + c, env=e)], [])
 
     def test_a_command_the_guard_fails_on_is_not_waved_through(self):

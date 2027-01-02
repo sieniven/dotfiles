@@ -41,7 +41,8 @@ the new binary" places a file and restarts nothing.
 | a symbol's switch, a document value on the host | what trades | the user naming that value |
 
 - The guard asks at each `--write`. Keep the remote command in the Bash call, where
-  the user can read what they are asked about, and not in a script.
+  the user can read what they are asked about: from a script or a tmux session
+  `remote.py` refuses the flag.
 - strategy-deployment's settings deny `just control`, `term` and `run` to an
   agent. The user's word for one action, on one strategy and one host, is the
   one exception, for the session they said it to and never for a subagent. A
