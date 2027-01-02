@@ -34,10 +34,9 @@ Checks (ids for CODEX_HOOKS_DISABLE, prefixed `bash-guard:`):
                      `remote.py HOST 'COMMAND'` is judged as ssh is. A host in the machine's
                      ~/.claude/local/remote-hosts asks as well when anything but ssh, a copy
                      or a plain text command names it: `xargs`, an interpreter, a script.
-                     A directory of that name in a path, an `aws` describe/get/list and
-                     inline Python that starts no program are not the host.
-                     Not seen: a script file that names the host inside, and an operator
-                     quoted as a word of its own (`ssh HOST ls ';' rm x`)
+                     A directory of that name in the path a local tool is given, and
+                     `aws` describe/get/list calls alone, are not the host.
+                     Not seen: a script file that names the host inside
   amend        ask   `git commit --amend`: a new commit is the default
   secret-read  deny  `cat`/`grep`/... of a `.env`, private key or keypair file
   broadcast    ask   `cast send`, `forge script|create --broadcast`, `solana program deploy`,
@@ -228,6 +227,8 @@ class Ctx:
         self.added_paths = None  # None: no `git add` seen; [] : add-all
         self.add_all = False
         self.depth = 0
+        self.command = ""  # the whole command the hook was given
+        self.operators = False  # an operator escaped or quoted as its own word follows an `ssh`
         self.unread = False  # the command has quotes this parser does not decode
         self.words = {}  # a word as parsed -> as written; None when two differ only in what parsing loses
         self.vars = {}  # NAME=value commands seen so far; None once a name has held two values
@@ -543,16 +544,15 @@ def remote_named_hosts():
     return names
 
 
-def names_read_only_host(text):
-    """The read-only host that `text` names as a whole word, or None. A directory of that name inside
-    a local path (`runs/prod/log.gz`), or a folder of scratch, is not the host; `user@prod/`, `prod:/`, `//prod/`
+def names_read_only_host(text, folders=False):
+    """The read-only host that `text` names as a whole word, or None. A folder of scratch is not the
+    host; with `folders`, nor is a directory of that name inside any local path (`runs/prod/log.gz`), but `user@prod/`, `prod:/`, `//prod/`
     and a path that ends in it (`envs/prod`) are."""
-    url = re.search(r"\b(curl|wget|https?|nc|telnet)\b", text) is not None  # `curl prod/reload`
     for host in sorted(remote_named_hosts() - remote_dev_hosts()):
         for m in re.finditer(r"(?<![\w.-])%s(?![\w-]|\.\w)" % re.escape(host), text):
             word = text[max(text.rfind(c, 0, m.start()) for c in " \t\n") + 1:m.start()]
-            folder = text[m.end():m.end() + 1] == "/" and not word.endswith(("//", "@")) and not url and not re.match(r"[\d.]+$|i-", host)
-            if not folder and not (word.endswith("/") and ".cache/claude-scratch/" in word):
+            folder = text[m.end():m.end() + 1] == "/" and not word.endswith(("//", "@")) and not re.match(r"[\d.]+$|i-", host)
+            if not (folders and folder) and not (word.endswith("/") and ".cache/claude-scratch/" in word):
                 return host
     return None
 
@@ -564,29 +564,37 @@ HOST_JUDGED_HEADS = {"ssh", "scp", "rsync", "sftp", "mosh", "ssh-copy-id", "eval
 INTERPRETERS = re.compile(r"^(python|perl|ruby|node|php|osascript|expect)[0-9.]*$")
 
 
-def aws_reads(argv):
-    """`aws ec2 describe-instances`, `aws ssm get-...`, `aws s3 ls`: the account is read, no host is reached."""
-    words, i = [], 1
-    while i < len(argv) and len(words) < 2:
-        if argv[i] in ("--profile", "--region", "--output"):
-            i += 1
-        elif not argv[i].startswith("-"):
-            words.append(argv[i])
-        i += 1
-    return len(words) == 2 and (words == ["s3", "ls"] or words[1].startswith(("describe-", "get-", "list-", "filter-")))
+# Commands that work on local files: for these a folder named after a host is a folder.
+LOCAL_HEADS = re.compile(
+    r"(python|node)[0-9.]*|tar|cp|mv|mkdir|rmdir|rm|touch|ln|du|df|stat|file|find|sort|uniq|cut|tr|tee|paste|join|comm|cmp|column|nl|tac|less"
+    r"|zcat|zgrep|gzip|gunzip|xz|zstd|unzip|chmod|readlink|realpath|basename|dirname|sha256sum|md5sum|xxd|base64")
+
+
+def aws_reads(command):
+    """True when every `aws` in `command` reads the account (`ec2 describe-instances`, `ssm get-...`, `s3 ls`): one that
+    looks an instance up by its host's address and then stops it names the host in the first call alone."""
+    for m in re.finditer(r"(?<![\w./-])aws(?=\s)", command):
+        words, rest = [], command[m.end():m.end() + 400].replace("\\\n", " ").split()
+        while rest and len(words) < 2:
+            word = rest.pop(0)
+            if word in ("--profile", "--region", "--output"):
+                del rest[:1]
+            elif not word.startswith("-"):
+                words.append(word)
+        if len(words) < 2 or words != ["s3", "ls"] and not re.match(r"(describe|get|list|filter)-", words[1]):
+            return False
+    return True
 
 
 def check_named_host(raw, head, argv, ctx, findings):
     """A command this guard cannot read into, naming a host that must never change unasked."""
-    if head in HOST_TEXT_HEADS or head in HOST_JUDGED_HEADS or head == "aws" and aws_reads(argv):
+    if head in HOST_TEXT_HEADS or head in HOST_JUDGED_HEADS or head == "aws" and aws_reads(ctx.command):
         return
+    if (head == "find" or head.startswith("-")) and not re.search(r"\s-(exec|ok)", ctx.command):
+        return  # `find . \( -name prod \)`: split at its parentheses, the rest of it stands here as a command
     if head in SHELLS and any(a == "-c" or (short_cluster(a) and "c" in a) for a in argv[1:-1]):
         return  # analyze reads the command string itself
-    host = names_read_only_host(" ".join(raw))
-    code = remote_read.python_code(argv) if host and head.startswith("python") else None
-    if code and code[0] == "-c" and "`" not in (ctx.words.get(code[1]) or "`"):
-        if remote_read.python_stays_here(ctx.words[code[1]]) and not names_read_only_host(" ".join(raw).replace(code[1], "")):
-            return
+    host = names_read_only_host(" ".join(raw), LOCAL_HEADS.fullmatch(head) is not None)
     if host:
         findings.add(ASK, "remote", REMOTE_MSG % (" ".join(raw)[:120], host, ", ".join(sorted(remote_dev_hosts())) or "none set"))
 
@@ -595,14 +603,14 @@ def check_heredoc_host(command, findings):
     """A here-document fed to a shell or an interpreter, naming such a host."""
     if not HEREDOC.search(command):
         return
-    host = names_read_only_host(command)
-    if host and not names_read_only_host(strip_heredocs(command)):
-        for raw in split_simple_commands(command):
-            argv, _ = unwrap(raw, Findings())
-            head = os.path.basename(argv[0]) if argv else ""
-            if head.startswith("python") and remote_read.python_code(argv) == ("-", "") and remote_read.heredocs_stay_here(command):
-                continue
-            if head in SHELLS or INTERPRETERS.match(head):
+    bare = strip_heredocs(command)
+    for raw in split_simple_commands(command):
+        argv, _ = unwrap(raw, Findings())
+        head = os.path.basename(argv[0]) if argv else ""
+        if head in SHELLS or INTERPRETERS.match(head):
+            folders = head not in SHELLS  # a path a script opens; a shell would run what is there
+            host = names_read_only_host(command, folders)
+            if host and not names_read_only_host(bare, folders):
                 findings.add(ASK, "remote", REMOTE_MSG % ("%s with a here-document" % head, host, ", ".join(sorted(remote_dev_hosts())) or "none set"))
                 return
 
@@ -624,7 +632,7 @@ def check_remote_script(argv, ctx, findings):
     if args[:1] == ["--root"]:
         findings.add(ASK, "remote", REMOTE_MSG % (" ".join(args)[:120], (args + ["", ""])[1], "as root"))
     elif len(args) >= 2 and not args[0].startswith("-"):
-        check_ssh(["ssh"] + args, ctx, findings, remote_dev_hosts())
+        check_ssh(["remote.py"] + args, ctx, findings, remote_dev_hosts())
 
 
 def remote_host(dest):
@@ -660,7 +668,9 @@ def check_ssh(argv, ctx, findings, dev):
         return
     host, remote = remote_host(args[i]), " ".join(args[i + 1:])
     written = [ctx.words.get(a) for a in args[i + 1:]]
-    written = None if ctx.unread or None in written or "<<" in remote else " ".join(written)
+    # `ssh HOST ls \; rm x`: the host's shell runs the `rm`, and the words after the operator are not in argv.
+    hidden = ctx.unread or ctx.operators and argv[0] != "remote.py"
+    written = None if hidden or None in written or "<<" in remote else " ".join(written)
     if remote_exempt(host, dev):
         if remote:
             analyze(remote, ctx, findings, depth=ctx.depth + 1, remote_only=True)
@@ -907,6 +917,7 @@ def note_words(command, ctx):
     newline and a backquote into ` ; `: what runs on a host is judged from the first."""
     written = strip_heredocs(ctx.words.get(command) or command)
     ctx.unread = ctx.unread or remote_read.has_dollar_quotes(written)
+    ctx.operators = ctx.operators or -1 < written.find("ssh") < remote_read.last_quoted_operator(written)
     try:
         lex = shlex.shlex(written, posix=True, punctuation_chars=True)
         lex.whitespace_split = True
@@ -934,6 +945,7 @@ def analyze(command, ctx, findings, depth=0, remote_only=False):
     hops onward to other hosts are checked, since its tests and writes run over there."""
     if depth > 3:
         return
+    ctx.command = ctx.command or command
     note_words(command, ctx)
     for raw in split_simple_commands(command):
         ctx.depth = depth

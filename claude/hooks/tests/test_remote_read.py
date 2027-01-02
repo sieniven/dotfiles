@@ -54,6 +54,9 @@ NOT_READS = {
     "ss": ["ss -K dst 1.2.3.4", "ss -D f"],
     "a print into a file": ["awk '$3>5 {print > \"f\"}' x", "awk '{print \"a;b\" > \"f\"}' x", "awk '/\"/ {print > \"f\"}' x", "awk '{f=1; print $1 > f}' x"],
     "a character bash and Python part words at differently": ["echo x\r# ; rm y", "ls \x0b# ; rm y", "echo x\u00a0# ; rm y", "ls\x00"],
+    "a word that grows an option": ["sort \"\"{-o,f} g", "find /x \"\"{-delete,-print}", "find /x {,}-delete", "printf -vPATH /x; ls"],
+    "a command inside `${ }`": ["echo ${ rm x; }", "echo ${|rm x; }"],
+    "a script that ends where it does not seem to": ["sed 's/[/]/g;/we/p' f", "awk '{print $1, # a;\n $2 > $3}' f"],
     "an environment": ["systemctl show x", "systemctl show x -p Environment", "ps auxe"],
 }
 
@@ -72,20 +75,11 @@ class RemoteReadTest(unittest.TestCase):
         for cmd in ["cat app/.env", "git show HEAD:.env", "tail < .env", "echo \"$(cat .env)\"", "ls # x\ncat .env"]:
             self.assertTrue(any(os.path.basename(p) == ".env" for p in remote_read.paths(cmd)), cmd)
 
-    def test_python_that_cannot_leave_the_machine(self):
-        for code in ["import re, json\nprint('prod')", "from pathlib import Path; Path('a').write_text('prod')", "print(1)",
-                     "s = 'from .hosts import prod'", "s = 'import ...'", "import re; re.compile('system')", "s = 'subprocess ssh prod'"]:
-            self.assertTrue(remote_read.python_stays_here(code), code)
-        for code in ["import subprocess", "import os; os.system('x')", "import json, socket", "from helper import go", "import os as o; o.popen('x')",
-                     "__import__('subprocess')", "exec(open('x').read())", "import polars\nimport boto3", "import os; os.execvp('a', b)",
-                     "from os import system; system('x')", "from os import system as s; s('x')", "from os import *", "from .hosts import prod", "from . import a",
-                     "import sys; sys.modules['os']", "f = getattr", "().__class__.__subclasses__()", "not python at all (", "import os; f = os.popen"]:
-            self.assertFalse(remote_read.python_stays_here(code), code)
-
-    def test_heredoc_bodies(self):
-        self.assertTrue(remote_read.heredocs_stay_here("python3 - <<'E'\nprint('prod')\nE\nls"))
-        for cmd in ["cat > x.py <<'X'\nimport subprocess\nX\npython3 - <<'E'\nprint(1)\nE", "python3 - <<E\nprint('$(ssh prod x)')\nE", "python3 - <<'E'\nimport subprocess\nE", "cat <<'E'\nsome prose\nE", "python3 -"]:
-            self.assertFalse(remote_read.heredocs_stay_here(cmd), cmd)
+    def test_quoted_operators(self):
+        for text in ["ssh h ls \\; rm x", "ssh h ls '&&' rm x", "ssh h a \\|\\| b", "ssh h a \\> f", 'ssh h a ";" b']:
+            self.assertGreater(remote_read.last_quoted_operator(text), 0, text)
+        for text in ["ssh h 'ls; x'", "ssh h \"grep 'a\\|b' f\"", "ssh h 'a && b' && c", "ssh h ls # it's \\;", "ssh h grep 'a;b' f"]:
+            self.assertEqual(remote_read.last_quoted_operator(text), -1, text)
 
     def test_dollar_quotes(self):
         for text in ["ls $'a\\nb'", "ls 'x'$'\\n'", "# it's\nls $'a'"]:

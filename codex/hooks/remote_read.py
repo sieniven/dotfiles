@@ -17,7 +17,6 @@ held in a variable (`cat $x` with x=-n reads as with a file name), and what a
 service does on a GET.
 """
 
-import ast
 import os
 import re
 
@@ -68,7 +67,8 @@ class _Reader:
         if self.peek() == "{":
             self.at += 1
             inner = self.until("}")
-            if re.search(r"[$`'\"\\<>()]|@[A-Za-z]", inner):
+            # `${ cmd; }` and `${|cmd; }` run a command in bash 5.3.
+            if re.search(r"[$`'\"\\<>()]|@[A-Za-z]", inner) or not re.match(r"[#!]?[\w@*?-]|#$", inner):
                 raise Unclear("a nested expansion")
             return EXP
         if re.match(r"[A-Za-z0-9_@*#?$!-]", self.peek() or " "):
@@ -299,7 +299,7 @@ def _sed_script(script):
         if not m or m.end() == at:
             return False
         at = m.end()
-    return EXP not in script
+    return EXP not in script and not re.search(r"\[[^\]]*[/|#,:@!;]", script)  # sed ends no pattern inside brackets
 
 
 def _sed(args):
@@ -328,7 +328,7 @@ def _awk(args):
     if "print" not in program or ">" not in program:
         return True
     # A `>` beside a print is a comparison only where no quote or pattern can hide the end of the statement.
-    return not re.search(r"[\"/]|print[^;}]*>", program)
+    return not re.search(r"[\"/#]|print[^;}]*>", program)
 
 
 _LOOPBACK = r"(?:https?://)?(?:127\.0\.0\.1|localhost)(?::\d+)?(?:/.*)?"
@@ -441,9 +441,9 @@ def command_is_read(argv):
             and not LOADED.fullmatch(args[0])
     if name == "read":
         return not any(LOADED.fullmatch(a) for a in args)
-    if name == "printf" and args[:1] == ["-v"]:
+    if name == "printf" and args and args[0].startswith("-v"):
         return False  # sets a variable, PATH too
-    if name in RULES and any(a.startswith("-") and a.wide for a in args):
+    if name in RULES and any(a.wide and re.search(r"^-|[{,]-|^\{.*\}-", a) for a in args):
         return False  # `-{delete,print}`
     return name in PLAIN or name in RULES and bool(RULES[name](args))
 
@@ -478,77 +478,6 @@ def paths(text):
     return out
 
 
-# --------------------------------------------------------------------------
-# Inline Python that names such a host in its text
-
-_TEXT_MODULES = set(
-    "__future__ argparse base64 bisect collections contextlib csv dataclasses datetime decimal difflib functools glob gzip"
-    " hashlib html io itertools json math numpy operator os pandas pathlib polars pyarrow random re shlex shutil statistics"
-    " string struct sys tempfile textwrap time typing zlib zoneinfo".split())
-_RUNS = re.compile(
-    r"run|system|popen|exec\w*|spawn\w*|posix_spawn\w*|fork\w*|eval|compile|getattr|globals|locals|vars|modules|breakpoint|attrgetter|methodcaller"
-    r"|(read|to)_sql\w*|(read|write)_database\w*|__(?!future__|name__|file__|doc__|main__|init__|len__|iter__|next__|enter__|exit__)\w+")
-
-
-def python_stays_here(code):
-    """True when inline Python has no way to reach a host its text names: it imports nothing but modules
-    that handle text, files and numbers, and starts no program. An edit of a note about a host is this."""
-    try:
-        for node in ast.walk(ast.parse(code)):
-            names = []
-            if isinstance(node, ast.Import):
-                if any(a.name.split(".")[0] not in _TEXT_MODULES for a in node.names):
-                    return False
-            elif isinstance(node, ast.ImportFrom):
-                if node.level or node.module.split(".")[0] not in _TEXT_MODULES:
-                    return False
-                names = [a.name for a in node.names] if node.module != "re" else []
-                if "*" in names:
-                    return False
-            elif isinstance(node, ast.Name):
-                names = [node.id]
-            elif isinstance(node, ast.Attribute):
-                # re.compile is a pattern; any other compile makes code.
-                names = [] if node.attr == "compile" and isinstance(node.value, ast.Name) and node.value.id == "re" else [node.attr]
-            if any(_RUNS.fullmatch(n) for n in names):
-                return False
-        return True
-    except Exception:  # noqa: BLE001 - what does not parse is not known to stay
-        return False
-
-
-def python_code(argv):
-    """What `python3 -c CODE` or `python3 -` runs, as ("-c", CODE) or ("-", ""); None for a script or a module, whose
-    own arguments and standard input are not code."""
-    i = 1
-    while i < len(argv) and re.fullmatch("-[BEIsSu]+", argv[i]):
-        i += 1
-    rest = argv[i:]
-    if rest[:1] == ["-c"] and len(rest) > 1 and "$(" not in rest[1] and "`" not in rest[1]:
-        return "-c", rest[1]  # a `$(` here is the shell's: it runs before Python does
-    return ("-", "") if rest[:1] in ([], ["-"]) else None
-
-
-def heredocs_stay_here(command):
-    """python_stays_here for the body of every here-document in `command`, one that only `cat` copies too:
-    a later command may run the file."""
-    lines, bodies, i = command.split("\n"), [], 0
-    while i < len(lines):
-        opened = re.findall(r"(?<!<)<<(-?)[ \t]*(['\"]?)(\w+)\2", lines[i])
-        i += 1
-        for dash, quote, word in opened:
-            body = []
-            while i < len(lines) and (lines[i].strip() if dash else lines[i]) != word:
-                body.append(lines[i])
-                i += 1
-            i += 1
-            text = "\n".join(body)
-            if not quote and ("$(" in text or "`" in text):
-                return False  # the shell runs these before Python sees them
-            bodies.append(text)
-    return bool(bodies) and all(map(python_stays_here, bodies))
-
-
 def has_dollar_quotes(text):
     """True when `text` has `$'..'` or `$\"..\"` outside quotes: the shell decodes it, the guard's parser does not."""
     i, quote, start = 0, "", True
@@ -569,3 +498,29 @@ def has_dollar_quotes(text):
         start = not quote and i < len(text) and text[i] in " \t\n;|&("
         i += 1
     return False
+
+
+def last_quoted_operator(text):
+    """Where the last word of `text` that is nothing but a quoted or escaped `;`, `|`, `&`, `<` or `>` stands, or -1:
+    a local word, and an operator once ssh has joined its words for the shell on the host."""
+    i, last, start = 0, -1, True
+    while i < len(text):
+        c = text[i]
+        if c == "\\":
+            if text[i + 1:i + 2] in tuple(";|&<>"):
+                last = i
+            i += 1
+        elif c in "'\"":
+            end = i + 1
+            while end < len(text) and text[end] != c:
+                end += 2 if c == '"' and text[end] == "\\" else 1
+            if start and re.fullmatch(r"\s*[;|&<>]+\s*", text[i + 1:end]):
+                last = i
+            i = end
+        elif c == "#" and start:
+            i = text.find("\n", i)
+            if i < 0:
+                break
+        start = text[i:i + 1] in tuple(" \t\n;|&(")
+        i += 1
+    return last

@@ -509,14 +509,21 @@ class RemoteGuardTest(unittest.TestCase):
         with open(hosts, "w") as fh:
             fh.write("prod ssm i-0abc region=x ip=10.0.0.5\n")
         e = {"CLAUDE_REMOTE_HOSTS": hosts}
-        for cmd in ["zcat ~/runs/prod/log.gz", "du -sh ~/.cache/claude-scratch/prod", "python3 -c \"s='from .hosts import prod'\"", "mkdir -p runs/prod/w", "python3 ~/runs/prod/render.py", "cp prod/a.yaml .",
+        for cmd in ["zcat ~/runs/prod/log.gz", "du -sh ~/.cache/claude-scratch/prod", "mkdir -p runs/prod/w", "python3 ~/runs/prod/render.py", "cp prod/a.yaml .",
                     "aws ec2 describe-instances --profile x --region y --instance-ids i-0abc", "aws --profile x ssm get-connection-status --target i-0abc",
-                    "python3 - <<'E'\nimport re, json\ns = open('notes.md').read()\nopen('notes.md', 'w').write(s + 'prod is live')\nE",
-                    "python3 -c \"print('prod')\"", "R=~/.claude/scripts/remote.py; $R prod 'date -u; cat app.log'",
+                    "find . -maxdepth 3 \\( -name prod -o -name 'x*' \\) -newer a", "find . -name prod", "python3 - <<'E'\nprint(open('runs/prod/a.json').read())\nE", "~/.cache/claude-scratch/prod/bin/check.sh",
+                    "aws ec2 describe-instances --filters Name=private-ip-address,Values=10.0.0.5 | jq .; aws --profile x s3 ls",
+                    "find . -name '*.py' -exec wc -l {} \\; ; ssh prod 'grep \"a\\|b\" f'", "R=~/.claude/scripts/remote.py; $R prod 'date -u; cat app.log'",
                     "remote.py prod 'systemctl show app -p MainPID; curl -s 127.0.0.1:9464/metrics | grep up'"]:
             self.assertIsNone(self.decide(cmd, env=e), cmd)
         self.assertIsNone(self.decide("remote.py prod 'ls # note\ncat x 2>&1\ndate -u 2>/dev/null'", env=e))
-        for cmd in ["./push.sh ssh://prod/srv", "./push.sh u@prod/srv", "./push.sh prod:/srv", "./push.sh ~/runs/prod/a prod", "./deploy.sh envs/prod", "curl -X POST prod/-/reload", "curl -X POST 10.0.0.5/-/reload", "python3 ctl.py restart -c prod",
+        for cmd in ["ssh prod systemctl is-active x \\|\\| sudo systemctl restart x", "ssh prod ls '&&' rm x", "ssh prod sort /a \\> /b",
+                    "ID=$(aws ec2 describe-instances --filters Name=ip,Values=10.0.0.5 --output text) && aws ec2 reboot-instances --instance-ids $ID",
+                    "aws ec2 describe-instances --filters Name=tag:Name,Values=prod | xargs aws ec2 stop-instances --instance-ids",
+                    "ansible-playbook -i inventories/prod/hosts.ini x.yml", "kubectl apply -k overlays/prod/", "terraform -chdir=envs/prod/ apply",
+                    "xargs -a hosts/prod/list -I{} ssh {} reboot", "./deploy.sh envs/prod/app.yaml", "find . -name prod -exec ./go.sh {} prod \\;",
+                    "python3 -c \"print('ssh prod reboot')\" | bash", "python3 - <<'E'\nopen('x.sh','w').write('ssh prod reboot')\nE\nbash x.sh",
+                    "./push.sh ssh://prod/srv", "./push.sh u@prod/srv", "./push.sh prod:/srv", "./push.sh ~/runs/prod/a prod", "./deploy.sh envs/prod", "curl -X POST prod/-/reload", "curl -X POST 10.0.0.5/-/reload", "python3 ctl.py restart -c prod",
                     "python3 deploy.py <<'E'\nprod\nE", "python3 -c \"print('''$(remote.py prod 'rm x')''')\"", "python3 -c \"print('`ssh prod ls`')\"",
                     "cat > x.py <<'E'\nimport subprocess  # prod\nE\npython3 - <<'E'\nprint(1)\nE\npython3 x.py", "make -C deploy/prod restart",
                     "ssh prod ls $'a\\nrm y'", "ssh prod 'tail -n1 x'$'\\nsystemctl restart y'", "remote.py prod 'uniq -c *.log'",
