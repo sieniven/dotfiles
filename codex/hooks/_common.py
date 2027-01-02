@@ -33,6 +33,8 @@ MAX_DETAIL = 300
 # Checks that log and never act until named in CODEX_HOOKS_ENFORCE. Promote
 # one by deleting it from this set once its log lines are real catches.
 OBSERVE_BY_DEFAULT = {
+    "bash-guard:git-discard",  # stays here: git commands are not asked about
+    "bash-guard:script",
     "edit-guard:tests", "bash-guard:amend", "bash-guard:secret-read", "bash-guard:broadcast", "bash-guard:agent-git",
     "bash-guard:agent-policy", "edit-guard:agent-policy",
 }
@@ -41,7 +43,7 @@ OBSERVED = {"deny": "would-deny", "ask": "would-ask", "block": "would-block"}
 # name the checks that stayed quiet; a test keeps it equal to the hooks' own ids.
 CHECKS = (
     "bash-guard:merge", "bash-guard:nohup", "bash-guard:pkill-f", "bash-guard:no-verify", "bash-guard:force-push",
-    "bash-guard:direct-tests", "bash-guard:destructive", "bash-guard:secrets", "bash-guard:remote", "bash-guard:push",
+    "bash-guard:direct-tests", "bash-guard:destructive", "bash-guard:git-discard", "bash-guard:script", "bash-guard:secrets", "bash-guard:remote", "bash-guard:push",
     "bash-guard:amend", "bash-guard:secret-read", "bash-guard:broadcast", "bash-guard:agent-git", "bash-guard:agent-policy",
     "bash-guard:agent-host", "edit-guard:agent-policy",
     "edit-guard:lint-config", "edit-guard:secrets", "edit-guard:prod-config", "edit-guard:harness", "edit-guard:tests",

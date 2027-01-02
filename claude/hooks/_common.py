@@ -34,8 +34,10 @@ MAX_DETAIL = 300
 # Checks that log and never act until named in CLAUDE_HOOKS_ENFORCE. Promote
 # one by deleting it from this set once its log lines are real catches.
 OBSERVE_BY_DEFAULT = {
+    "bash-guard:git-discard",  # stays here: git commands are not asked about
+    "bash-guard:script",
     "edit-guard:tests", "stop-gate:needs",
-    "bash-guard:push-protected", "bash-guard:amend", "bash-guard:secret-read", "bash-guard:devbox",
+    "bash-guard:amend", "bash-guard:secret-read", "bash-guard:devbox",
     "bash-guard:broadcast", "bash-guard:agent-git", "bash-guard:agent-policy", "bash-guard:harness",
     "edit-guard:secret-read", "edit-guard:agent-policy", "stop-gate:background", "workflow-guard:model",
 }
@@ -44,7 +46,7 @@ OBSERVED = {"deny": "would-deny", "ask": "would-ask", "block": "would-block"}
 # name the checks that stayed quiet; a test keeps it equal to the hooks' own ids.
 CHECKS = (
     "bash-guard:merge", "bash-guard:nohup", "bash-guard:pkill-f", "bash-guard:no-verify", "bash-guard:force-push",
-    "bash-guard:direct-tests", "bash-guard:destructive", "bash-guard:secrets", "bash-guard:conflict-markers",
+    "bash-guard:direct-tests", "bash-guard:destructive", "bash-guard:git-discard", "bash-guard:script", "bash-guard:secrets", "bash-guard:conflict-markers",
     "bash-guard:remote", "bash-guard:push-protected", "bash-guard:amend", "bash-guard:secret-read", "bash-guard:devbox",
     "bash-guard:broadcast", "bash-guard:agent-git", "bash-guard:agent-policy", "bash-guard:agent-host",
     "bash-guard:harness",

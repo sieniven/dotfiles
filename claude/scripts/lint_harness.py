@@ -40,7 +40,7 @@ ENFORCED_PROSE = {
     "bash-guard:merge": "Never merge a PR",
     "bash-guard:nohup": "Never use `nohup`",
     "bash-guard:force-push": "Never force-push or delete `main`/`master`",
-    "bash-guard:push-protected": "pushing straight to `main`",
+    "bash-guard:push-protected": "only through a PR that I merge",
     "bash-guard:no-verify": "no `--no-verify`",
     "bash-guard:secrets": "no secrets in commits",
     "bash-guard:secret-read": "no reading a `.env` or key file",

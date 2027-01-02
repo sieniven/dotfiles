@@ -11,7 +11,8 @@ CLAUDE.md.
   hand me the link (see the `pr-create` skill). Repo-level CLAUDE.md conventions
   (e.g. "PR + auto-merge") do NOT override this: merging is mine.
 - **Pushing is fine; rewriting shared history is not.** Push feature branches
-  freely. Never force-push or delete `main`/`master`; ask before any other
+  freely. A change reaches `main`/`master` only through a PR that I merge, never
+  by a push. Never force-push or delete `main`/`master`; ask before any other
   force-push.
 - **Never use `nohup`.** Use `&` with proper process management, `tmux`/`screen`,
   `systemd` services, or `tokio` task spawning instead.
@@ -29,8 +30,8 @@ CLAUDE.md.
 - **Guards are rules, not obstacles.** Hooks in `~/.claude/hooks/` enforce the rules
   above (plus no `--no-verify`, no secrets in commits, no reading a `.env` or key
   file, and a prompt before loosening lint config, touching risk/production config,
-  amending a commit, pushing straight to `main`, or broadcasting a transaction to a
-  chain that is not local). A rule in one agent's file binds that agent only
+  amending a commit, or broadcasting a transaction to a chain that is not
+  local). A rule in one agent's file binds that agent only
   (`hooks/agent_policy.py`). When a guard denies a call, do not route around it with
   `bash -c`, a script, or an alias — tell me what you wanted to run and why.
 - **Never end a turn on unverified code without saying so.** After the last code
