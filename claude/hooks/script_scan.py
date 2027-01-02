@@ -14,7 +14,7 @@ import warnings
 OPERATOR = re.compile(r"\|\||&&|;;|\|&|&>>|&>|>>|>\||>&|<<<|<<-|<<|<&|<>|>|<|[;&|()]")
 ROUTES = {"ssh", "scp", "sftp", "rsync", "mosh", "remote.py"}
 # A route to another host where a shell would look for a command.
-ROUTE_TEXT = re.compile(r"(?:^|[;&|(\n`{]|\b(?:sudo|exec|do|then|else|time|watch|python[\d.]*(?:\s+-\w+)*|uv\s+run|timeout\s+\S+))\s*(?:[\w./~$-]*/)?(?:ssh|scp|sftp|rsync|mosh|remote\.py|aws)\s")
+ROUTE_TEXT = re.compile(r"(?:^|[;&|(\n`{]|\b(?:sudo|exec|do|then|else|if|while|until|time|watch|python[\d.]*(?:\s+-\w+)*|uv\s+run|timeout\s+\S+))\s*(?:!\s*)?(?:\w+=\S*\s+)*(?:[\w./~$-]*/)?(?:ssh|scp|sftp|rsync|mosh|remote\.py|aws)\s")
 RUNNERS = {"run", "Popen", "call", "check_call", "check_output", "system", "popen", "getoutput", "getstatusoutput",
            "create_subprocess_exec", "create_subprocess_shell", "spawn", "execv", "execvp", "execve", "execl", "execlp", "spawnv", "spawnvp", "spawnl", "spawnlp"}
 STARTS_PROGRAMS = re.compile(r"\b(subprocess|system|popen|exec[lv]\w*|spawn\w*|pexpect|child_process|Net::SSH)\b|`")
@@ -127,6 +127,21 @@ def recipe(text, names):
     for _ in range(3):
         body = re.sub(r"\{\{\s*(\w+)\s*\}\}|\$\((\w+)\)|\$\{(\w+)\}", value, body)
     return re.sub(r"\{\{.*?\}\}", "$X", body).replace("$$", "$")
+
+
+# `ssm send-command`, `ec2 stop-instances`: a verb of these two that is no lookup, whatever stands for `aws`.
+CHANGES_INSTANCE = re.compile(r"(?<![\w.-])(?:ssm|ec2)\s+(?!(?:describe|get|list|search|wait)-)[a-z]+(?:-[a-z0-9]+)+(?![\w./-])")
+IMPORTS = re.compile(r"^(?:import\??|-?include|mod\s+\w+)\s+['\"]?([^\s'\"]+)", re.M)
+
+
+def arrays(text):
+    """NAME -> the words of each `NAME=(...)` in shell text."""
+    return dict(re.findall(r"(?:^|[\s;])(\w+)=\(([^()`]*)\)", text))
+
+
+def schedule(text):
+    """The commands of a crontab, without their times."""
+    return re.sub(r"^[ \t]*(?:@\w+|(?:[\w*/,-]+[ \t]+){5})[ \t]*", "", text, flags=re.M)
 
 
 def pipelines(tokens):

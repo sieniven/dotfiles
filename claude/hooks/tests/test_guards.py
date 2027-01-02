@@ -629,6 +629,42 @@ class RemoteGuardTest(unittest.TestCase):
                   "just validate examples/prod/node.yaml", "git commit -m 'remote.py takes --write'", "grep -rn 'remote.py --write' .", "git push origin feature", "ssh prod 'docker ps'", "echo '{}' | python3 -c 'import json'", "cat a.json | python3 x.py"]
         self.assertEqual([c for c in passed if self.decide(run + c, env=e)], [])
 
+    def test_a_write_on_a_host_is_seen_behind_variables_and_functions(self):
+        hosts = os.path.join(self.home, "remote-hosts")
+        with open(hosts, "w") as fh:
+            fh.write("prod ssm i-0abc region=x ip=10.0.0.5\n")
+        d = os.path.join(self.home, "w")
+        files = {
+            "send.sh": "~/.claude/scripts/remote.py --write prod 'rm x'\n", "w": "ssh prod reboot\n", "arr.sh": "SSH=(ssh -o BatchMode=yes)\n\"${SSH[@]}\" prod 'sudo reboot'\n", "default.sh": "${SSH:-ssh} prod reboot\n",
+            "fn.sh": "a() { aws --profile p \"$@\"; }\na ec2 stop-instances --instance-ids $ID\n", "loop.sh": "tmux new -d \"while ! ssh prod 'sudo reboot'; do sleep 5; done\"\n", "sync.sh": "rsync -az ./build/ \"$1\"\n",
+            "justfile": "import 'dep.just'\ndefault:\n  ls\n", "dep.just": "push:\n  ssh prod reboot\n", "jobs.cron": "0 3 * * * ssh prod reboot\n", "pkg/__main__.py": "import os\nos.system('ssh prod reboot')\n",
+        }
+        for name, text in files.items():
+            os.makedirs(os.path.dirname(os.path.join(d, name)), exist_ok=True)
+            with open(os.path.join(d, name), "w") as fh:
+                fh.write(text)
+        e, run, R = {"CLAUDE_REMOTE_HOSTS": hosts}, "cd %s && " % d, "~/.claude/scripts/remote.py"
+        stopped = ["bash " + n for n in files if n.endswith(".sh") and n != "send.sh"] + [
+            R + " --write devbox 'mkdir x' && bash send.sh", "grep -n 'remote.py --write' send.sh; echo \"$(bash send.sh)\"", "out=\"$(bash send.sh)\"; echo \"$out\" | grep -v 'remote.py --write'",
+            "cargo run --bin x -- remote.py --write prod ls", "P='--profile p --region r'; aws $P ec2 reboot-instances --instance-ids $ID", "aws $OPTS ssm send-command --instance-ids $ID",
+            "aws \"${A[@]}\" ec2 stop-instances --instance-ids i-9", "aws --cli-binary-format raw-in-base64-out ssm send-command --targets a", "A=(aws --profile p); \"${A[@]}\" ssm send-command --targets a",
+            "S=(ssh -T); \"${S[@]}\" u@10.9.9.9 reboot", "a() { aws --profile p \"$@\"; }; a ec2 stop-instances --instance-ids $ID", "tmux new -d -s x \"AWS_PROFILE=p aws ssm send-command --instance-ids $ID\"",
+            "just push", "rsync -az ./build/ $DEST", "crontab - <<'E'\n0 3 * * * ssh prod reboot\nE", "crontab jobs.cron", "at now + 1 minute <<'E'\nssh prod reboot\nE", "at now <<< 'ssh prod reboot'",
+            "python3 -m pkg", "bash -o pipefail w", "sshfs u@10.9.9.9:/srv m"]
+        self.assertEqual([c for c in stopped if self.decide(run + c, env=e) != "ask"], [])
+        passed = [R + " --write devbox 'mkdir x'", R + " --write devbox 'mkdir x' && ls", "C='df -h /'; %s prod \"$C\"" % R, "h() { %s \"$1\" 'cat x'; }; h prod" % R, "aws --profile p ec2 describe-instances", "aws ec2 wait instance-running",
+                  "aws ssm get-command-invocation --command-id x", "aws ec2 help", "rsync -a ./a/ \"$DEST_DIR/\"", "git commit -m 'ask about ec2 stop-instances'", "A=(1 2); echo \"${A[@]}\"", "crontab -l",
+                  "ssh prod 'which node; set -o pipefail; cat x | python3 -m json.tool'"]
+        self.assertEqual([c for c in passed if self.decide(run + c, env=e)], [])
+
+    def test_monitor_is_guarded_as_bash_is(self):
+        # Monitor runs a shell command too, and remote.py cannot tell its shell from Bash's.
+        for command, expected in [("ssh prod reboot", "ask"), ("gh pr merge 5", "deny"), ("tail -f x.log", None)]:
+            self.assertEqual(run_hook("bash_guard.py", {"tool_name": "Monitor", "tool_input": {"command": command}, "cwd": self.home}, self.env)[0], expected)
+        with open(os.path.join(os.path.dirname(HOOKS), "settings.json"), encoding="utf-8") as fh:
+            entries = json.load(fh)["hooks"]["PreToolUse"]
+        self.assertEqual([e["matcher"] for e in entries if "bash_guard.py" in json.dumps(e)], ["Bash|Monitor"])
+
     def test_a_command_the_guard_fails_on_is_not_waved_through(self):
         for cmd, expected in [("ssh prod 'rm x'", "ask"), ("ls", None)]:
             code = ("import runpy, sys; sys.argv = ['g']; sys.path.insert(0, %r); import shell_scan\n"

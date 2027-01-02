@@ -23,6 +23,10 @@ READS = [
     "sort *.log | uniq -c", "cat a.{1,2}", "tail -n +5 x", "tail -5 x", "tail -n 5 $f", "systemctl status 'app*'",
 ]
 NOT_READS = {
+    "a look with an option that writes or changes": [
+        "zstdcat -o f x.zst", "zstdcat --output-dir-flat=d x.zst", "docker restart x", "docker exec x ls", "docker -H h ps", "docker inspect x", "ip link set x down", "ip a add 1/2 dev x", "ip -b f",
+        "ip addr flush x", "dmesg -C", "dmesg -c", "dmesg -n 1", "crontab -r", "crontab f", "crontab", "tmux kill-server", "tmux ls \\; kill-server", "top", "python3 x", "python3 -m json.tool a b", "ldd ./x",
+        "curl 127.0.0.1:9009/api/nodes/x/stop", "curl '127.0.0.1:9009/status?cmd=stop'", "set -- a", "netstat -c"],
     "a write": ["cat x > y", "cat x >> y", "cat x >| y", "cat x &> y", "cat x >&y", "cat x <>y", "cat x 2>y", "cat x | tee y", "ls |& tee y"],
     "another command": ["rm x", "ls; reboot", "ls\nrm x", "ls & rm x", "ls || rm x", "xargs rm", "python3 -c 'x'", "systemctl restart x",
                         "systemctl --no-pager stop x", "systemctl -p X restart x", "just term x", "kill 1", "coproc rm x", "command rm x"],

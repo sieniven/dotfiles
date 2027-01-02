@@ -84,6 +84,8 @@ class RemoteTest(unittest.TestCase):
         self.assertFalse(asked(["sh -c remote.py --write a x", "tmux", "systemd"]), "no agent, and nobody at a terminal")
         self.assertTrue(asked(["bash -lc remote.py --write a x", "/usr/bin/codex exec"]))
         self.assertFalse(asked(["bash w.sh", "bash -lc ./w.sh", "/usr/bin/codex exec"]))
+        self.assertFalse(asked([shell % "pytest --rootdir=. test_remote.py; bash w.sh", "claude"], flags=("--root",)))
+        self.assertFalse(remote.was_asked(["--write"], ["bash w.sh", "tmux new-session -t x"], {}, lambda: True), "an agent can type there")
         self.assertTrue(remote.was_asked(["--write"], ["-bash", "sshd"], {}, lambda: True), "a person answers at the terminal")
 
     def test_without_the_reader_nothing_is_a_read(self):

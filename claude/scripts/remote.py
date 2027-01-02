@@ -90,11 +90,13 @@ def ancestors():
 
 def was_asked(flags, lines, environ, terminal):
     """True when a person saw `flags`: an agent's shell carries the command it was given in its own command line, which is
-    the text the guard asked about. With no agent above, a person at a terminal is asked here."""
+    the text the guard asked about. With no agent above, a person at a terminal outside tmux is asked here."""
     typed = [line for line in lines if "/shell-snapshots/" in line]
     typed += [line for line, parent in zip(lines, lines[1:]) if re.match(r"\S*codex\b", parent)]
     if typed:
-        return "remote.py" in typed[-1] and all(flag in typed[-1] for flag in flags)
+        return "remote.py" in typed[-1] and all(re.search(flag + r"\b", typed[-1]) for flag in flags)
+    if any(re.match(r"\S*(tmux|screen|SCREEN)\b", line) for line in lines):
+        return False  # an agent can type into such a terminal too
     return not environ.get("CLAUDECODE") and terminal()
 
 
