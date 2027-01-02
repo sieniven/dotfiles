@@ -24,7 +24,7 @@ SHELLS = {"bash", "sh", "zsh"}
 NAMES_ROUTE = re.compile(r"\b(ssh|scp|sftp|rsync|mosh)\b|start-session|send-command")
 # A file whose name says that it is a program.
 # Any word for a way to a host, where a command cannot be seen.
-NAMES_HOST_COMMAND = re.compile(r"(?i)\b(ssh|scp|sftp|rsync|mosh|ssm)\b|remote\.py|start-session|send-command")
+NAMES_HOST_COMMAND = re.compile(r"(?i)(?<!\.)\b(ssh|scp|sftp|rsync|mosh|ssm)\b|remote\.py|start-session|send-command")
 SCRIPT = re.compile(r"[\w.-]+\.(?:sh|bash|zsh|py|pl|rb|js|mjs|exp)$")
 RUNS_SCRIPT = re.compile(r"(?:(?:bash|sh|zsh|python[\d.]*|uv run)\s+)?[\w./~$-]+\.(?:sh|bash|py)(?:\s|$)")
 LIBRARIES = {"paramiko", "asyncssh", "fabric", "pexpect", "sshtunnel", "netmiko", "pssh"}
@@ -66,6 +66,8 @@ def python_commands(code, strings=True):
             if re.fullmatch(r"send_command|start_session|(reboot|stop|start|terminate)_instances", name) \
                     and any(k.arg in ("InstanceIds", "Target", "Targets") for k in node.keywords):
                 out.append("aws ssm send-command $X")
+            if name in ("reboot", "stop", "start", "terminate") and re.search(r"\bboto3\b", code) and re.search(r"\.(Instance|instances)\b", code):
+                out.append("aws ec2 %s-instances $X" % name)
             if name in RUNNERS:
                 starts = True
                 words = [_word(a) for a in node.args]
@@ -121,7 +123,7 @@ def _shell(words):
 
 def recipe(text, names):
     """The lines a justfile or a Makefile runs for `names`, and for the recipes those depend on."""
-    bodies, current, values = {}, None, {}
+    bodies, current, values = {}, None, {"MAKE": "make"}
     for line in text.split("\n"):
         var = re.match(r"(?:export\s+)?([A-Za-z_]\w*)\s*[:?]?=\s*(.*)", line)
         m = None if var else re.match(r"@?([A-Za-z_%][\w.%-]*)((?:\s+[^:\s]+|\s*=\s*(?:\"[^\"]*\"|'[^']*'))*)\s*::?(?!=)(.*)$", line)
@@ -153,7 +155,7 @@ def recipe(text, names):
     body = "\n".join(out)
     for _ in range(3):
         body = re.sub(r"\{\{\s*(\w+)\s*\}\}|\$\((\w+)\)|\$\{(\w+)\}", value, body)
-    return re.sub(r"\{\{.*?\}\}", "$X", body).replace("$$", "$")
+    return re.sub(r"\{\{.*?\}\}", "$X", re.sub(r"\{\{\s*just_executable\(\)\s*\}\}", "just", body)).replace("$$", "$")
 
 
 # `ssm send-command`, `ec2 stop-instances`: a verb of these two that is no lookup, whatever stands for `aws`.

@@ -668,6 +668,8 @@ class RemoteGuardTest(unittest.TestCase):
             "either.sh": "if [ \"$1\" = a ]; then SSH='ssh u@10.9.9.9'; else SSH='ssh u@10.9.9.8'; fi\n$SSH 'sudo reboot'\n", "grow.sh": "SSH='ssh -T'; SSH=\"$SSH -i k\"\n$SSH u@10.9.9.9 reboot\n",
             "own.sh": "SSH=\"${SSH:-ssh -o BatchMode=yes}\"\n$SSH u@10.9.9.9 reboot\n", "opts.sh": "dest=''\ncase $1 in --dest) dest=\"$2\";; esac\nrsync -az ./b/ \"$dest\"\n",
             "more.sh": "args=(-az)\nargs+=(./b/ u@10.9.9.9:/srv/)\nrsync \"${args[@]}\"\n", "env.sh": "export REMOTE_PATH=\"u@${BOX}:/srv\"\n", "src.sh": "source ./env.sh\nrsync -az ./b/ \"$REMOTE_PATH\"\n",
+            "pick.sh": "if [ $E = a ]; then S=w1.sh; else S=ok.sh; fi\nbash $S\n", "ok.sh": "ls\n", "x/w3.sh": "ssh u@10.9.9.9 reboot\n", "retry.sh": "shift; \"$@\"\n", "show.sh": "python3 \"./$1\"\n", "ok.py": "print(1)\n",
+            "run.env": "RUN=\"ssh -i $KEY u@10.9.9.9\"\n", "res.py": "import boto3\nboto3.resource('ec2').Instance('i-9').reboot()\n", "r/Makefile": "deploy:\n\t$(MAKE) -C sub push\n", "r/sub/Makefile": "push:\n\tssh prod reboot\n",
             "gates.sh": "for g in \"$@\"; do just $g; done\n",
             "plus.py": call + "subprocess.run(['ssh'] + OPTS + [host, 'reboot'])\n", "name.py": call + "SSH = ['ssh', '-T']\nsubprocess.run(SSH + [host, 'reboot'])\n", "star.py": call + "SSH = ['ssh', '-T']\nsubprocess.run([*SSH, host, 'reboot'])\n",
             "run.py": call + "def run(*a): subprocess.run(a)\nrun('ssh', 'u@10.9.9.9', 'reboot')\n", "sh.py": call + "def sh(*a): subprocess.run(a)\nsh('ssh', 'u@10.9.9.9', 'reboot')\n",
@@ -679,14 +681,19 @@ class RemoteGuardTest(unittest.TestCase):
             with open(os.path.join(d, name), "w") as fh:
                 fh.write(text)
         e, run = {"CLAUDE_REMOTE_HOSTS": hosts}, "cd %s && " % d
-        stopped = ["bash " + n for n in files if n.endswith(".sh") and n not in ("env.sh", "gates.sh")] + ["python3 " + n for n in files if n.endswith(".py")] + [
+        stopped = ["bash " + n for n in files if n.endswith(".sh") and n not in ("env.sh", "gates.sh", "ok.sh", "retry.sh", "show.sh")] + ["python3 " + n for n in files if n.endswith(".py") and n != "ok.py"] + [
             "rs() { rsync -az \"$@\"; }; rs ./b/ prod:/srv/", "cp2() { scp \"$@\"; }; cp2 x prod:/srv/", "a() { ansible \"$1\" -m shell -a reboot; }; a prod", "c() { curl -X POST \"http://$1:9009/rpc\"; }; c 10.0.0.5",
             "rsync -a ./a/ \"$DEST_DIR/\"", "ARGS=(-az ./b/ prod:/srv/); rsync \"${ARGS[@]}\"", "ARGS='-az ./b/ prod:/srv/'; rsync $ARGS", "T='a u@10.9.9.9:/srv/'; scp $T", "rsync ./b/ prod:/srv/ -avze 'ssh -i k'",
             "for s in w1.sh w2.sh; do bash \"$s\"; done", "for s in ./w*.sh; do bash $s; done", "bash ./w1*.sh", "ls w*.sh | xargs -n1 bash", "C=\"ssh u@10.9.9.9 'sudo reboot'\"; tmux new -d -s x \"$C\"", "S=$(cat <<'E'\nssh prod reboot\nE\n)\neval \"$S\"",
             "c='ssh prod uptime'; eval \"$c\"; c='ssh prod reboot'; eval \"$c\"", "SSH=$(which ssh); $SSH u@10.9.9.9 reboot", "$(which ssh) u@10.9.9.9 reboot", "alias r='ssh u@10.9.9.9 reboot'", "pssh -H u@10.9.9.9 reboot", "out=\"$($SSH u@10.9.9.9 reboot)\"",
-            "just d", "just ops ship", "just ops::ship", "for r in test push; do just $r; done", "make -C m deploy-10.9.9.9", "bash gates.sh test push"]
+            "just d", "just ops ship", "just ops::ship", "for r in test push; do just $r; done", "make -C m deploy-10.9.9.9", "bash gates.sh test push",
+            "D=$(mktemp -d); [ -n \"$X\" ] && D=prod:/srv; scp a \"$D\"", "D=$(dirname \"$1\"); scp a \"$D/\"", "scp prod:/srv/a \"$DEST\"", "rsync -az ./b/ u@$(cat ip):/srv/", "scp a u@`cat ip`:/srv/", "ssh $(cat ip) sudo reboot", "rsync -az ./b/ $(cat target)",
+            "for s in w1 ok; do bash $s.sh; done", "for x in x m; do (cd $x && bash w3.sh); done", "ls x/*.sh | while read -r s; do bash \"$s\"; done", "S=$(ls -t x/*.sh | head -1); bash \"$S\"", "find x -name '*.sh' -exec bash {} \\;", "ls w*.sh | xargs -I{} bash {}", "ls w*.sh | xargs -n1 -t bash -x",
+            "bash retry.sh 3 ssh u@10.9.9.9 'sudo reboot'", "ssh -f -L 9009:localhost:9009 prod 'sleep 10'", "make -C r deploy", "source ./run.env; $RUN 'sudo reboot'", "C=('ssh prod reboot' 'echo ok'); eval \"${C[0]}\"", "C=('ssh prod reboot' 'echo ok'); for c in \"${C[@]}\"; do eval \"$c\"; done",
+            "rsync -az ./b/ prod:/srv/ --skip-compress gz", "rsync -a --remove-source-files \"$SRC\" ./logs/"]
         self.assertEqual([c for c in stopped if self.decide(run + c, env=e) != "ask"], [])
-        passed = ["for r in test lint; do just $r; done", "bash gates.sh test lint", "c='ssh prod uptime'; $c; c='ssh prod df'; $c", "$EDITOR x", "$PY x.py; $CC a.c", "for s in a b; do bash -n \"$s\"; done", "S=$(date); echo \"$S\""]
+        passed = ["for r in test lint; do just $r; done", "bash gates.sh test lint", "c='ssh prod uptime'; $c; c='ssh prod df'; $c", "$EDITOR x", "$PY x.py; $CC a.c", "for s in a b; do bash -n \"$s\"; done", "S=$(date); echo \"$S\"", "for s in ok; do bash $s.sh; done", "bash show.sh ok.py", "bash retry.sh 3 ls",
+                  "bash retry.sh 3 ssh u@10.9.9.9 uptime", "ls ~/.ssh; $B --version", "find . -name '*.sh' -exec bash -n {} \\;", "ls w*.sh | xargs -n1 bash -n", "rsync -a ./a/ out/$(date +%F)/", "scp prod:/srv/a ./"]
         self.assertEqual([c for c in passed if self.decide(run + c, env=e)], [])
 
     def test_monitor_is_guarded_as_bash_is(self):

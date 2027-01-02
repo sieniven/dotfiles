@@ -247,6 +247,8 @@ class Ctx:
         self.vars = {}  # NAME=value commands seen so far; None once a name has held two values
         self.many = {}  # every value each of them has held
         self.passed = []  # the words the script judged here was given
+        self.text = ""  # the text being judged, of this command or of one inside it
+        self.dirs = []  # the folders a `cd "$x"` may have gone to
 
 
 def git_out(repo, *args):
@@ -723,10 +725,12 @@ def remote_exempt(host, dev):
 
 
 def check_ssh(argv, ctx, findings, dev):
-    args, i, flags, options = argv[1:], 0, set(), []
+    args, i, flags, options, forwards = argv[1:], 0, set(), [], False
     while i < len(args) and args[i].startswith("-") and args[i] != "--":
         opt = args[i][1:]
         for k, c in enumerate(opt):
+            if c in "LRDw":
+                forwards = True
             if c in SSH_ARG_OPTS:
                 value = opt[k + 1:]
                 if not value and i + 1 < len(args):
@@ -740,6 +744,8 @@ def check_ssh(argv, ctx, findings, dev):
     if i < len(args) and args[i] == "--":
         i += 1
     if "G" in flags or "V" in flags or i >= len(args):
+        if not {"G", "V"} & flags and cut_host("ssh", ctx):
+            findings.add(ASK, "remote", "`ssh` goes to a host that another command prints, which this guard cannot see.")
         return
     host, remote = remote_host(args[i]), " ".join(args[i + 1:])
     written = [ctx.words.get(a) for a in args[i + 1:]]
@@ -757,6 +763,8 @@ def check_ssh(argv, ctx, findings, dev):
         findings.add(ASK, "remote", "Forwarding an ssh agent to `%s` lends it every key the agent holds; forward only to"
                                     " this machine's dev hosts (%s), and only an agent holding nothing but the key"
                                     " the job needs." % (host, dev_list))
+    if remote and (forwards or any(re.match(r"(local|remote|dynamic)forward|tunnel", o) for o in options)):
+        findings.add(ASK, "remote", REMOTE_MSG % ("ssh (a port-forward or tunnel)", host, dev_list))
     if not remote:
         what = "a port-forward or tunnel" if "N" in flags else "an interactive login"
         findings.add(ASK, "remote", REMOTE_MSG % ("ssh (%s)" % what, host, dev_list))
@@ -779,8 +787,18 @@ def remote_operand(arg):
 def local_variable(word, ctx):
     """`$HOME/x`, or `$D` after `D=$(mktemp -d)`: a folder on this machine."""
     name = re.match(r"\$\{?(\w+)", word)
-    return name is not None and (name.group(1) in ("HOME", "PWD", "OLDPWD", "TMPDIR") or re.search(
-        r"(?<!\w)%s=[\"']?\$\((?:mktemp|pwd|cd|dirname|realpath|readlink|git rev-parse)\b" % name.group(1), ctx.command) is not None)
+    if name is None or name.group(1) in ("HOME", "PWD", "OLDPWD", "TMPDIR"):
+        return name is not None
+    given = re.findall(r"(?<!\w)%s\+?=(?=(.*))" % name.group(1), ctx.text)
+    return bool(given) and all(re.match(r"[\"']?\$\((?:mktemp|pwd|cd|realpath|git rev-parse|dirname \"?\$(?:0|\{?BASH_SOURCE))\b", g) for g in given)
+
+
+CUT = r"(?:^|[^\w./-])%s\s(?:[^;&|\n]*\s)?(?![\"'])([\w.@-]*)(?:\$\((?!mktemp|pwd|cd |git rev-parse)|`)"
+
+
+def cut_host(head, ctx):
+    """`scp a u@$(cat ip):/srv`, `ssh $(cat ip) reboot`: an unquoted substitution where a host may stand."""
+    return re.search(CUT % head, ctx.text) is not None
 
 
 def check_copy(head, argv, ctx, findings, dev):
@@ -802,14 +820,18 @@ def check_copy(head, argv, ctx, findings, dev):
             ops.append(a)
         i += 1
     unseen = [a for a in ops if a.startswith("$") and not local_variable(a, ctx)]
+    if cut_host(head, ctx):
+        findings.add(ASK, "remote", "`%s` copies to or from a place another command prints, which this guard cannot see." % head)
     if len(ops) < 2:
         if unseen:
             findings.add(ASK, "remote", "`%s` copies to or from `%s`, which this guard cannot see." % (head, unseen[0]))
         return
     *sources, dest = ops
     dest_host = remote_operand(dest)
-    if dest in unseen and not any(remote_operand(x) for x in sources):
-        dest_host = dest  # one end of a copy is this machine, so after a remote source it is a folder here
+    if dest in unseen and not (head == "rsync" and any(remote_operand(x) for x in sources)):
+        dest_host = dest  # one end of an rsync is this machine, so after a remote source it is a folder here
+    if head == "rsync" and not re.search(r"[/.$~]", dest):
+        dest_host = dest_host or next((h for h in map(remote_operand, sources[1:]) if h), None)  # `x prod:/srv --an-option-not-known-here y`
     if dest_host and not remote_exempt(dest_host, dev):
         findings.add(ASK, "remote", REMOTE_MSG % ("%s to %s" % (head, dest), dest_host, ", ".join(sorted(dev)) or "none set"))
     for s in sources:
@@ -823,7 +845,7 @@ def check_copy(head, argv, ctx, findings, dev):
             findings.add(ASK, "remote", REMOTE_MSG % ("rsync with a remote command or option", host, ", ".join(sorted(dev)) or "none set"))
     if head == "rsync" and "--remove-source-files" in args:
         for s in sources:
-            host = remote_operand(s)
+            host = remote_operand(s) or (s if s in unseen else None)
             if host and not remote_exempt(host, dev):
                 findings.add(ASK, "remote", REMOTE_MSG % ("rsync --remove-source-files", host, ", ".join(sorted(dev)) or "none set"))
 
@@ -1048,10 +1070,32 @@ def note_vars(assigns, ctx):
 
 
 VARIABLE = re.compile(r"\$(?:\{(\w+)(?:\[[@*]\]|:?-([^{}$`]*))?\}|(\w+))")
+ELEMENT = re.compile(r"\$\{(\w+)\[[^@*\]]+\]\}")
+
+
+def lone(word):
+    return VARIABLE.fullmatch(word) or ELEMENT.fullmatch(word)
+
+
+def alternatives(word, ctx):
+    """`word` once for each value its variables may hold, the words of a loop apart; one not seen stays `$x`."""
+    out = [word]
+    for m in VARIABLE.finditer(word):
+        name = m.group(1) or m.group(3)
+        held = ctx.passed if name.isdigit() and ctx.passed else ctx.many.get(name) or [m.group(2) or ""]
+        found = [w for v in held for w in v.split() or [m.group(0)]]
+        out = [o.replace(m.group(0), w) for o in out for w in dict.fromkeys(found)][:40]
+    return out
 
 
 def meanings(word, ctx):
     """Every text the lone variable `word` may stand for; nothing when one of them cannot be seen."""
+    m = ELEMENT.fullmatch(word)
+    if m:  # `"${COMMANDS[0]}"`: any of its words
+        try:
+            return [w for v in ctx.many.get(m.group(1)) or [""] for w in shlex.split(v) or [""]]
+        except ValueError:
+            return [""]
     m = VARIABLE.fullmatch(word)
     if not m:
         return []
@@ -1140,7 +1184,7 @@ def check_script(head, argv, text, ctx, findings):
     operands = [a for a in args if not a.startswith("-")]
     if head in ("source", ".") and operands:
         body = read_script(resolve(ctx.cwd, expand(operands[0], ctx))) or ""
-        note_vars({m.group(1): m.group(2).strip("\"'") for m in re.finditer(r"^\s*(?:export\s+)?(\w+)=(\"[^\"$`]*\"|'[^']*'|[^\s\"'$`;]+)\s*$", body, re.M)}, ctx)
+        note_vars({m.group(1): m.group(2).strip("\"'") for m in re.finditer(r"^\s*(?:export\s+)?(\w+)=(\"(?:[^\"$`]|\$(?!\())*\"|'[^']*'|(?:[^\s\"'$`;]|\$(?!\())+)\s*$", body, re.M)}, ctx)
     if head in SHELLS:
         if runs_stdin(argv) or any(short_cluster(a) and "n" in a and "c" not in a for a in args):
             return  # `bash -n` runs nothing
@@ -1177,8 +1221,9 @@ def check_script(head, argv, text, ctx, findings):
         # A launcher may take its command as one word: `tmux new 'bash w.sh 2>&1 | tee log'`.
         for name in [word] if not re.search(r"\s", word) else re.findall(r"[^\s;|&<>()'\"]+", word) if not runs else []:
             first = bool(operands) and word == operands[0] and runs or n == 0 and not runs and "/" in name
-            judge_file(expand(name, ctx), "python" if python and first else "shell" if runs and head in SHELLS | {"source", "."} and first else "",
-                       text, ctx, findings, first)
+            for one in alternatives(name, ctx) if first else [expand(name, ctx)]:
+                judge_file(one, "python" if python and first else "shell" if runs and head in SHELLS | {"source", "."} and first else "",
+                           text, ctx, findings, first)
 
 
 def check_recipe(head, args, text, ctx, findings):
@@ -1218,8 +1263,10 @@ def check_recipe(head, args, text, ctx, findings):
     if key in ctx.scripts:
         return
     ctx.scripts.add(key)
+    cwd, ctx.cwd = ctx.cwd, folder if given or not path else os.path.dirname(path)  # where a recipe runs
     for body in bodies:
         judge_program("%s %s" % (head, " ".join(names[:1])), script_scan.recipe(body, names), "shell", ctx, findings, folder)
+    ctx.cwd = cwd
 
 
 def judge_file(name, kind, text, ctx, findings, runs=True):
@@ -1232,6 +1279,14 @@ def judge_file(name, kind, text, ctx, findings, runs=True):
                 judge_file(one, kind, text, ctx, findings, runs)
         return
     base = os.path.basename(name)
+    if runs and ctx.dirs and not name.startswith(("/", "$", "~")):
+        dirs, ctx.dirs = ctx.dirs, []
+        for d in dirs:  # `for x in a b; do (cd $x && ./w.sh)`
+            judge_file(os.path.join(d, name), kind, text, ctx, findings, runs)
+        ctx.dirs = dirs
+    if runs and kind and "$" in base:
+        findings.add(ASK, "remote", "`%s` is run as a script, and this guard cannot see which one that is." % name)
+        return
     if not base or base == "remote.py" or len(name) > 500 or not (runs or "/" in name or "." in name):
         return
     path = resolve(ctx.cwd, name)
@@ -1279,7 +1334,7 @@ def judge_program(name, text, kind, ctx, findings, here=""):
     script.level = ctx.level + 1
     script.start, script.here = ctx.cwd, here or ctx.here
     script.in_script, script.scripts, script.vars, script.many = True, ctx.scripts, dict(ctx.vars), dict(ctx.many)
-    script.passed = [w for after in re.findall(re.escape(name) + r"((?:[ \t]+[\w./:=@%+-]+)+)", ctx.command) for w in after.split()]
+    script.passed = [w for after in re.findall(re.escape(os.path.basename(name)) + r"((?:[ \t]+[\w./:=@%+-]+)+)", ctx.command) for w in after.split()]
     if len(text) > 262144:
         if script_scan.ROUTE_TEXT.search(text):
             inside.add(ASK, "remote", "it is too long to read, and it names a route to a host")
@@ -1319,8 +1374,13 @@ def check_launched(head, argv, ctx, findings, depth):
     args = argv[1:]
     if head == "find":
         args = next((args[i + 1:] for i, a in enumerate(args) if re.match("-(exec|ok)", a)), [])
-    elif head in HOST_TEXT_HEADS or head in HOST_JUDGED_HEADS or head in SHELLS or head in NAMES_ONLY or head == "aws" \
-            or LOCAL_HEADS.fullmatch(head) or INTERPRETERS.match(head):
+    elif head in SHELLS or INTERPRETERS.match(head):
+        at = next((i for i, a in enumerate(args) if not a.startswith("-")), None)
+        if at is None or any(a in ("-c", "-m", "-e") or head in SHELLS and short_cluster(a) and "c" in a for a in args[:at]):
+            return
+        args = args[at + 1:]  # `bash retry.sh 3 ssh HOST reboot`
+        args = args if any(os.path.basename(a) in script_scan.ROUTES for a in args) else []
+    elif head in HOST_TEXT_HEADS or head in HOST_JUDGED_HEADS or head in NAMES_ONLY or head == "aws" or LOCAL_HEADS.fullmatch(head):
         return
     for i, a in enumerate(args):
         base = os.path.basename(a)
@@ -1330,9 +1390,11 @@ def check_launched(head, argv, ctx, findings, depth):
             findings.add(ASK, "remote", "`%s` gives `%s` words this guard cannot see." % (head, " ".join(args[i:])[:120]))
         if (base in script_scan.ROUTES or base == "aws") and args[i + 1:]:
             return check_remote(base, args[i:], ctx, findings)
-        if base in SHELLS and head in ("xargs", "parallel") and not args[i + 1:]:
+        inner = [w for w in args[i + 1:] if not w.startswith("-")]
+        if head == "find" and i == 0 and a == "{}" or base in SHELLS and head in ("xargs", "parallel", "find") and (not inner or "{}" in inner[0] or inner[0] == ":::") and not any(
+                short_cluster(w) and ("n" in w or "c" in w) for w in args[i + 1:]):
             findings.add(ASK, "remote", "`%s` gives `%s` scripts this guard cannot see." % (head, base))
-        if VARIABLE.fullmatch(a) and any(script_scan.ROUTE_TEXT.search(v) for v in meanings(a, ctx)):
+        if lone(a) and any(script_scan.ROUTE_TEXT.search(v) for v in meanings(a, ctx)):
             judge_variable(a, [], "", ctx, findings, depth)
         text = ctx.words.get(a) or a
         if re.search(r"\s", a) and script_scan.ROUTE_TEXT.search(text):
@@ -1397,20 +1459,21 @@ def analyze(command, ctx, findings, depth=0, remote_only=False, text=None, inner
     note_vars(script_scan.arrays(text), ctx)
     cwd, fed = ctx.cwd, False
     for raw in split_simple_commands(text):
-        ctx.depth = depth
+        ctx.depth, ctx.text = depth, text
         argv, assigns = unwrap(raw, Findings() if remote_only else findings)
         if not argv:
             note_vars({k: v for k, v in assigns.items() if v or k not in dict(script_scan.arrays(text))}, ctx)  # `A=(...)` reads as `A=` here
             continue
         head = os.path.basename(argv[0])
         if head == "for" and argv[2:3] == ["in"]:
-            note_vars({argv[1]: " ".join(w for a in argv[3:] for w in (ctx.passed if a in ("$@", "$*") and ctx.passed else [a]))}, ctx)
+            words = [w for a in argv[3:] for w in (ctx.passed if a in ("$@", "$*") and ctx.passed else spread(a, ctx))]
+            note_vars([(argv[1], w) for w in words] if any(re.search(r"\s", w) for w in words) else {argv[1]: " ".join(words)}, ctx)
         check_agent_commands(raw, argv, ctx, findings)
         if enabled(HOOK + ":remote"):
             words = argv[1:] if INTERPRETERS.match(head) and len(argv) > 1 else argv
             if os.path.basename(words[0]) == "remote.py" or names_remote_py(words[0], ctx):
                 check_remote_script(words, ctx, findings)
-            elif VARIABLE.fullmatch(argv[0]) and all(meanings(argv[0], ctx) or [""]):
+            elif lone(argv[0]) and all(meanings(argv[0], ctx) or [""]):
                 pass  # judged below, as what it holds
             elif not ctx.in_script or head in NETWORK_HEADS:
                 check_named_host([expand(w, ctx) for w in raw], head, argv, ctx, findings)
@@ -1433,18 +1496,18 @@ def analyze(command, ctx, findings, depth=0, remote_only=False, text=None, inner
             elif head == "alias":
                 for a in argv[1:]:
                     analyze(a.partition("=")[2], ctx, findings, depth + 1)
-            elif VARIABLE.fullmatch(argv[0]) and not names_remote_py(argv[0], ctx):
+            elif lone(argv[0]) and not names_remote_py(argv[0], ctx):
                 judge_variable(argv[0], argv[1:], text, ctx, findings, depth)
         if head in SHELLS:
             for j, a in enumerate(argv[1:-1], start=1):
                 if a == "-c" or (short_cluster(a) and "c" in a):
-                    if VARIABLE.fullmatch(argv[j + 1]):
+                    if lone(argv[j + 1]):
                         judge_variable(argv[j + 1], [], text, ctx, findings, depth, remote_only)
                     else:
                         analyze(argv[j + 1], ctx, findings, depth + 1, remote_only)
                     break
         elif head == "eval":
-            if len(argv) == 2 and VARIABLE.fullmatch(argv[1]):
+            if len(argv) == 2 and lone(argv[1]):
                 judge_variable(argv[1], [], text, ctx, findings, depth, remote_only)
             else:
                 analyze(" ".join(expand(a, ctx) for a in argv[1:]), ctx, findings, depth + 1, remote_only)
@@ -1456,8 +1519,9 @@ def analyze(command, ctx, findings, depth=0, remote_only=False, text=None, inner
             where = expand(next((a for a in argv[1:] if a not in ("-P", "-L", "--")), "-"), ctx)
             if "dirname" in where and ctx.here:
                 ctx.cwd = ctx.here
-            elif where.startswith(("-", "+")) or "$" in where or ";" in where:
+            elif where.startswith(("-", "+")) or "$" in where or ";" in where or re.search(r"\s", where) and not os.path.isdir(resolve(ctx.cwd, where)):
                 ctx.lost = True
+                ctx.dirs = [resolve(ctx.cwd, d) for d in alternatives(next((a for a in argv[1:] if a not in ("-P", "-L", "--")), "-"), ctx) if "$" not in d]
             else:
                 ctx.cwd = resolve(ctx.cwd, where)
         elif head == "git":
