@@ -57,7 +57,7 @@ class Base(unittest.TestCase):
 
 class GlobalGapsTest(Base):
     def test_new_checks_only_observe_until_enforced(self):
-        for cmd in ["git push origin main", "git commit --amend -m x", "cat .env", "cast send 0xabc 'f()'",
+        for cmd in ["git commit --amend -m x", "cat .env", "cast send 0xabc 'f()'",
                     "python3 -c 'open(\"https://x/api/workstations/1\")'"]:
             self.assertIsNone(self.bash(cmd, enforce=False), cmd)
         self.assertIsNone(self.file("Read", self.touch(".env"), enforce=False))
@@ -163,7 +163,7 @@ class AgentRulesTest(Base):
     def test_an_ask_in_a_subagent_can_be_made_a_deny(self):
         env = {"CLAUDE_SUBAGENT_ASK": "deny"}
         self.assertEqual(self.bash("sudo reboot", agent="host-isolation-implementer", env=env), "deny")
-        self.assertEqual(self.bash("git push origin main", env=env), "ask")
+        self.assertEqual(self.bash("git commit --amend -m x", env=env), "ask")
 
     def test_infrastructure_applies_ask(self):
         a = "infrastructure-implementer"

@@ -36,7 +36,11 @@ Checks (ids for CODEX_HOOKS_DISABLE, prefixed `bash-guard:`):
                      or a plain text command names it: `xargs`, an interpreter, a script.
                      A directory of that name in the path a local tool is given, and
                      `aws` describe/get/list calls alone, are not the host.
-                     Not seen: a script file that names the host inside
+                     A substitution inside double quotes or a here-document, and what a
+                     here-document or here-string feeds to a shell, are commands like any other.
+                     Not seen: a script file that names the host inside (see `script`), and
+                     text piped to a shell (`echo '...' | bash`)
+  script       ask   what the checks above would stop inside a shell script the command runs
   amend        ask   `git commit --amend`: a new commit is the default
   secret-read  deny  `cat`/`grep`/... of a `.env`, private key or keypair file
   broadcast    ask   `cast send`, `forge script|create --broadcast`, `solana program deploy`,
@@ -57,6 +61,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import agent_policy  # noqa: E402
 import remote_read  # noqa: E402
+import shell_scan  # noqa: E402
 from _common import decide, enabled, is_secret_read, pre_tool_decision, run  # noqa: E402
 
 HOOK = "bash-guard"
@@ -118,20 +123,9 @@ class Findings:
 
 
 def strip_heredocs(cmd):
-    """Drop heredoc bodies so text inside them is never parsed as commands."""
-    out, pending = [], []
-    for line in cmd.split("\n"):
-        if pending:
-            delim, dash = pending[0]
-            if (line.strip() if dash else line) == delim:
-                pending.pop(0)
-            continue
-        out.append(line)
-        for m in HEREDOC.finditer(line):
-            if line[max(0, m.start() - 1):m.start()] == "<":  # <<< here-string
-                continue
-            pending.append((m.group(3), m.group(1) == "-"))
-    return "\n".join(out)
+    """`cmd` without here-document bodies and comments, continued lines joined: no text in them is parsed as commands,
+    and none of it hides the commands behind."""
+    return shell_scan.scan(cmd).text
 
 
 def tokenize(cmd):
@@ -139,6 +133,7 @@ def tokenize(cmd):
     try:
         lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
         lex.whitespace_split = True
+        lex.commenters = ""  # `a#b` and `${#x}` are words; comments are gone by now
         return list(lex)
     except ValueError:
         return re.sub(r"[;&|()]", " ; ", cmd).split()
@@ -228,6 +223,7 @@ class Ctx:
         self.add_all = False
         self.depth = 0
         self.command = ""  # the whole command the hook was given
+        self.in_script = False  # the text comes from a script file
         self.operators = False  # an operator escaped or quoted as its own word follows an `ssh`
         self.unread = False  # the command has quotes this parser does not decode
         self.words = {}  # a word as parsed -> as written; None when two differ only in what parsing loses
@@ -369,7 +365,7 @@ def check_push(args, repo, findings):
 
 def check_gh(argv, ctx, findings):
     args = argv[1:]
-    words = [a for a in args if not a.startswith("-")]
+    words = [a for i, a in enumerate(args) if not a.startswith("-") and (i == 0 or args[i - 1] not in ("-R", "--repo", "--hostname"))]
     joined = " ".join(args)
     if words[:2] == ["pr", "create"] and ctx.agent in agent_policy.NO_PUSH:
         findings.add(DENY, "agent-git", "`%s` never opens a PR: report what is ready and let the main session open it." % ctx.agent)
@@ -379,6 +375,27 @@ def check_gh(argv, ctx, findings):
         re.search(r"/pulls/\d+/merge\b", joined) or "mergePullRequest" in joined or "enablePullRequestAutoMerge" in joined
     ):
         findings.add(DENY, "merge", "Never merge a PR (including via `gh api`).")
+    elif words and words[0] == "api" and api_writes(args) and (
+        re.search(r"/merges\b", joined)
+        or any(re.search(r"/git/refs/heads/%s(?![\w./-])" % re.escape(b), joined) for b in PROTECTED_BRANCHES)
+        or "/contents/" in joined and any(re.search(r"\bbranch=%s(?![\w./-])" % re.escape(b), joined) for b in PROTECTED_BRANCHES)
+    ):
+        findings.add(DENY, "merge", "This writes to a protected branch through the API: changes reach it through a PR the user merges.")
+
+
+def api_writes(args):
+    """`gh api` sends a GET unless it is given a method or a field."""
+    for i, a in enumerate(args):
+        if a in ("-X", "--method") and i + 1 < len(args):
+            return args[i + 1].upper() != "GET"
+        if re.match(r"(-X|--method=)\w", a):
+            return not a.upper().endswith("GET")
+    return any(re.match(r"-[fF]|--(raw-)?field|--input", a) for a in args)
+
+
+def check_http_merge(argv, findings):
+    if re.search(r"api\.github\.com/\S*/(pulls/\d+/merge|merges)\b", " ".join(argv)):
+        findings.add(DENY, "merge", "Never merge a PR (including through the HTTP API).")
 
 
 def direct_tests_active():
@@ -604,15 +621,13 @@ def check_heredoc_host(command, findings):
     if not HEREDOC.search(command):
         return
     bare = strip_heredocs(command)
-    for raw in split_simple_commands(command):
-        argv, _ = unwrap(raw, Findings())
-        head = os.path.basename(argv[0]) if argv else ""
-        if head in SHELLS or INTERPRETERS.match(head):
-            folders = head not in SHELLS  # a path a script opens; a shell would run what is there
-            host = names_read_only_host(command, folders)
-            if host and not names_read_only_host(bare, folders):
-                findings.add(ASK, "remote", REMOTE_MSG % ("%s with a here-document" % head, host, ", ".join(sorted(remote_dev_hosts())) or "none set"))
-                return
+    heads = [os.path.basename(argv[0]) for argv in (unwrap(raw, Findings())[0] for raw in split_simple_commands(command)) if argv]
+    for head in dict.fromkeys(h for h in heads if h in SHELLS or INTERPRETERS.match(h)):
+        folders = head not in SHELLS  # a path a script opens; a shell would run what is there
+        host = names_read_only_host(command, folders)
+        if host and not names_read_only_host(bare, folders):
+            findings.add(ASK, "remote", REMOTE_MSG % ("%s with a here-document" % head, host, ", ".join(sorted(remote_dev_hosts())) or "none set"))
+            return
 
 
 def remote_secret_path(path):
@@ -912,15 +927,16 @@ def check_agent_commands(raw, argv, ctx, findings):
 # --------------------------------------------------------------------------
 
 
-def note_words(command, ctx):
-    """Keep each word of `command` as the shell has it beside the form tokenize() gives it, which turns a
+def note_words(text, ctx):
+    """Keep each word of `text` as the shell has it beside the form tokenize() gives it, which turns a
     newline and a backquote into ` ; `: what runs on a host is judged from the first."""
-    written = strip_heredocs(ctx.words.get(command) or command)
+    written = strip_heredocs(text)
     ctx.unread = ctx.unread or remote_read.has_dollar_quotes(written)
     ctx.operators = ctx.operators or -1 < written.find("ssh") < remote_read.last_quoted_operator(written)
     try:
         lex = shlex.shlex(written, posix=True, punctuation_chars=True)
         lex.whitespace_split = True
+        lex.commenters = ""  # `a#b` and `${#x}` are words; comments are gone by now
         words = list(lex)
     except ValueError:
         return  # a word not noted is not a read
@@ -940,14 +956,50 @@ def names_remote_py(word, ctx):
     return m is not None and os.path.basename(ctx.vars.get(m.group(1)) or "") == "remote.py"
 
 
-def analyze(command, ctx, findings, depth=0, remote_only=False):
+def runs_stdin(argv):
+    """A shell with no command string and no script: what it runs comes in on its standard input."""
+    args = [a for i, a in enumerate(argv[1:]) if argv[i] not in ("-o", "-O")]
+    if any(short_cluster(a) and "c" in a for a in args):
+        return False
+    return any(short_cluster(a) and "s" in a for a in args) or all(a.startswith("-") for a in args)
+
+
+def check_script(head, argv, ctx, findings):
+    """Log what a local shell script would be stopped for, had its text been the command. Log only: most scripts
+    that reach a host read there through a wrapper this guard cannot judge."""
+    if ctx.in_script or not enabled(HOOK + ":script"):
+        return
+    name = next((a for a in argv[1:] if not a.startswith("-")), "") if head in SHELLS and not runs_stdin(argv) else argv[0]
+    path = resolve(ctx.cwd, name)
+    if "/" not in name and head not in SHELLS or not os.path.isfile(path):
+        return
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read(65536)
+    except OSError:
+        return
+    if head not in SHELLS and not re.match(r"#!.*\b(ba|z|da|k)?sh\b", text):
+        return
+    inside, script = Findings(), Ctx(ctx.cwd, ctx.agent)
+    script.in_script = True
+    analyze(text, script, inside)
+    for _, check, msg in inside.items:
+        findings.add(ASK, "script", "`%s` holds a command the %s check stops: %s" % (name, check, msg[:160]))
+
+
+def analyze(command, ctx, findings, depth=0, remote_only=False, text=None, inner=True):
     """Check each simple command. `remote_only` is a command bound for a dev host: only
     hops onward to other hosts are checked, since its tests and writes run over there."""
     if depth > 3:
         return
     ctx.command = ctx.command or command
-    note_words(command, ctx)
-    for raw in split_simple_commands(command):
+    if text is None:
+        # A word of an outer command has lost its newlines: where they are not known, a `#` ends nothing.
+        text = ctx.words.get(command) or re.sub(r"(^|\s)#", r"\1", command) if depth else command
+    scanned = shell_scan.scan(text)
+    note_words(text, ctx)
+    cwd, fed = ctx.cwd, False
+    for raw in split_simple_commands(text):
         ctx.depth = depth
         argv, assigns = unwrap(raw, Findings() if remote_only else findings)
         if not argv:
@@ -964,6 +1016,9 @@ def analyze(command, ctx, findings, depth=0, remote_only=False):
         if not remote_only:
             check_secret_read(head, argv, ctx, findings)
             check_broadcast(head, argv, assigns, ctx, findings)
+        fed = fed or head in SHELLS and runs_stdin(argv)
+        if not remote_only:
+            check_script(head, argv, ctx, findings)
         if head in SHELLS:
             for j, a in enumerate(argv[1:-1], start=1):
                 if a == "-c" or (short_cluster(a) and "c" in a):
@@ -981,6 +1036,8 @@ def analyze(command, ctx, findings, depth=0, remote_only=False):
             check_git(argv, ctx, findings)
         elif head == "gh":
             check_gh(argv, ctx, findings)
+        elif head in ("curl", "wget", "http", "https", "xh"):
+            check_http_merge(argv, findings)
         elif head == "cargo":
             check_cargo(argv, assigns, ctx, findings)
         elif head == "just":
@@ -989,6 +1046,13 @@ def analyze(command, ctx, findings, depth=0, remote_only=False):
             check_rm(argv, ctx, findings)
         elif head == "docker":
             check_docker(argv, findings)
+    for texts, whole in (scanned.stdin if fed else (), True), (scanned.inner if inner else (), False):
+        # Each text once, and past the first fifty as one: a hook that runs out of time decides nothing.
+        texts = list(dict.fromkeys(texts))
+        for hidden in texts[:50] + (["\n".join(texts[50:])] if texts[50:] else []):
+            ctx.cwd = cwd  # a subshell: a `cd` in it ends with it
+            # scan() has already found what is hidden inside an inner command; a script on standard input is new text.
+            analyze(hidden, ctx, findings, depth + 1, remote_only, hidden, whole)
 
 
 def main(payload):

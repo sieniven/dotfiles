@@ -86,6 +86,14 @@ class BashGuardTest(unittest.TestCase):
                     "gh api -X PUT repos/o/r/pulls/7/merge", "timeout 30 gh pr merge 1"]:
             self.assertEqual(self.decide(cmd), "deny", cmd)
 
+    def test_every_route_to_a_merge_is_denied(self):
+        for cmd in ["gh -R o/r pr merge 5", "gh --repo o/r pr merge 5", "gh api repos/o/r/merges -f base=main -f head=x", "curl -X PUT https://api.github.com/repos/o/r/pulls/5/merge",
+                    "gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=a", "gh api -X PUT repos/o/r/contents/a.md -f branch=main -f content=x"]:
+            self.assertEqual(self.decide(cmd), "deny", cmd)
+        for cmd in ["gh api repos/o/r/pulls/5", "gh api -X PATCH repos/o/r/pulls/5 -F body=@f", "gh api repos/o/r/git/refs/heads/main", "gh pr view 5 --json mergeable",
+                    "gh api -X POST repos/o/r/git/refs -f ref=refs/heads/feat -f sha=a", "gh -R o/r pr create --title t --body b", "gh api repos/o/r/contents/a.md?ref=main"]:
+            self.assertIsNone(self.decide(cmd), cmd)
+
     def test_nohup_denied(self):
         self.assertEqual(self.decide("nohup ./run.sh > out.log 2>&1 &"), "deny")
         self.assertEqual(self.decide("FOO=1 nohup python3 x.py"), "deny")
@@ -292,6 +300,42 @@ class RemoteGuardTest(unittest.TestCase):
                     "remote.py devbox 'touch x'", "grep prod ~/.ssh/config", "git commit -m 'fix prod'", "bash x.sh prod-old",
                     "bash x.sh 10.0.0.50", "bash -c \"ssh prod 'ls'\"", "cat > notes.md <<'E'\nprod is live\nE"]:
             self.assertIsNone(self.decide(cmd, env=e), cmd)
+
+    def test_commands_a_word_splitter_takes_for_text(self):
+        bad = "gh pr merge 5"
+        for cmd in ['echo "$(%s)"', 'x="`%s`"', 'echo "a $(echo "b $(%s)")"', 'echo "${x:-$(%s)}"', 'echo "$(( $(%s) ))"', "cat > f <<E\n$(%s)\nE",
+                    "# note\n%s", "# it's\n%s", "ls # note\n%s", "echo a#b; %s", "echo ${#x}; %s", "echo $#; %s", 'bash -c "# n\n%s"',
+                    'bash <<< "%s"', "bash <<E\n%s\nE", "bash -s <<'E'\n%s\nE", "bash <<'E'\nx=\"$(%s)\"\nE", "bash <<E\nx=\\$(%s)\nE", "echo 'a << b'\n%s", "echo $((1<<n))\n%s", "((x=1<<n))\n%s",
+                    "cat <<EOF-X\nx\nEOF-X\n%s", "x=$(# it's\n%s)", 'x="$(bash <<E\n%s\nE\n)"']:
+            self.assertEqual(self.decide(cmd % bad), "deny", cmd)
+        for cmd in ["gh \\\n pr merge 5", "gh pr \\\n  merge 5", "git push \\\n --force origin main"]:
+            self.assertEqual(self.decide(cmd), "deny", cmd)
+        for cmd in ['out="$(ssh prod \'sudo systemctl restart x\')"', "ls # note\nssh prod 'rm x'"]:
+            self.assertEqual(self.decide(cmd), "deny", cmd)
+
+    def test_text_that_is_never_run_passes(self):
+        bad = "gh pr merge 5"
+        for cmd in ['echo "\\$(%s)"', "echo '$(%s)'", "# %s", "ls # %s\nls", "cat > f <<'E'\n$(%s)\nE", "cat > f <<'E'\n%s\nE", "git commit -m 'never %s'",
+                    "cat > f <<'E'\n# it's\n%s\nE\nls", "cat > x.sh <<'E'\n%s\nE\nbash y.sh",
+                    "gh pr create --body \"$(cat <<'E'\nit's \" quoted\n%s\n$(%s)\nE\n)\"" % ("%s", bad)]:
+            self.assertIsNone(self.decide(cmd % bad), cmd)
+        self.assertIsNone(self.decide('out="$(ssh prod \'cat x\')"'))
+
+    def test_many_hidden_commands_do_not_stall_the_guard(self):
+        for cmd in ["bash <<E\nls %d\nE\n", '"`"`%d', 'echo "$(ls %d)"\n', "# %d\nls\n"]:
+            started = time.time()
+            self.assertEqual(self.decide("".join(cmd % i for i in range(3000)) + "\ngh pr merge 5"), "deny", cmd)
+            self.assertLess(time.time() - started, 8, cmd)
+
+    def test_a_script_is_judged_in_the_log_only(self):
+        path = os.path.join(self.home, "x.sh")
+        with open(path, "w") as fh:
+            fh.write("#!/bin/bash\n# it's a note\nssh prod 'rm x'\n")
+        os.chmod(path, 0o755)
+        for cmd in ["bash " + path, path]:
+            self.assertIsNone(self.decide(cmd), cmd)
+            self.assertEqual(self.decide(cmd, env={"CODEX_HOOKS_ENFORCE": "bash-guard:script"}), "deny", cmd)
+        self.assertIsNone(self.decide("cat " + path, env={"CODEX_HOOKS_ENFORCE": "bash-guard:script"}))
 
     def test_text_that_names_a_host_never_hides_a_denied_command(self):
         hosts = os.path.join(self.home, "remote-hosts")
